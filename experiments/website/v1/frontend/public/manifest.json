@@ -1,0 +1,24 @@
+{
+  "name": "HiWayS — Intercity Carpooling & Rent-a-Car",
+  "short_name": "HiWayS",
+  "description": "Share the highway, name your fare. Intercity carpooling, full-car private trips, and fixed-quote rentals across Bangladesh.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f3f6f1",
+  "theme_color": "#243125",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/figure/hiways-logo-green.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/figure/hiways-logo-green.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy[asyncio]>=2.0
+asyncpg>=0.29
+geoalchemy2>=0.15
+pydantic[email]>=2.7
+pydantic-settings>=2.3
+python-jose[cryptography]>=3.3
+bcrypt>=4.1
+python-multipart>=0.0.9
+alembic>=1.13
+httpx>=0.27  # place search (geocoder) and tests
+
+# Development and tests
+pytest>=8
+pytest-asyncio>=0.23
+aiosqlite>=0.20

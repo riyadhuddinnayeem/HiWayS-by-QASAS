@@ -1,0 +1,64 @@
+# HiWayS web stack: PostgreSQL + PostGIS, self-hosted OSRM, FastAPI backend, nginx serving the React build.
+# Usage: cp .env.example .env  (edit it), prepare OSRM data (see osrm service below), then:  docker compose up -d --build
+services:
+  db:
+    # The official image is amd64 (fine for a VPS). On an ARM computer set POSTGIS_IMAGE=imresamu/postgis:16-3.4
+    image: ${POSTGIS_IMAGE:-postgis/postgis:16-3.4}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hiways}
+      POSTGRES_USER: ${POSTGRES_USER:-hiways}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # TCP check (-h): the database only listens on TCP once first-time initialisation has finished
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-hiways} -d ${POSTGRES_DB:-hiways}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  osrm:
+    # Self-hosted OSRM routing engine for Bangladesh road network.
+    # Prepare data once before starting (place bangladesh-latest.osm.pbf in ./osrm-data):
+    #   docker run --rm -t -v "${PWD}/osrm-data:/data" osrm/osrm-backend osrm-extract -p /opt/car.lua /data/bangladesh-latest.osm.pbf
+    #   docker run --rm -t -v "${PWD}/osrm-data:/data" osrm/osrm-backend osrm-partition /data/bangladesh-latest.osrm
+    #   docker run --rm -t -v "${PWD}/osrm-data:/data" osrm/osrm-backend osrm-customize /data/bangladesh-latest.osrm
+    image: ${OSRM_IMAGE:-osrm/osrm-backend:latest}
+    restart: unless-stopped
+    volumes:
+      - ${OSRM_DATA_DIR:-./osrm-data}:/data:ro
+    command: osrm-routed --algorithm mld /data/bangladesh-latest.osrm
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      osrm:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hiways}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hiways}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-720}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      SEED_DEMO_ACCOUNTS: ${SEED_DEMO_ACCOUNTS:-true}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_DRIVER_PASSWORD: ${SEED_DRIVER_PASSWORD:-}
+      SEED_PASSENGER_PASSWORD: ${SEED_PASSENGER_PASSWORD:-}
+      GEOCODER_ENABLED: ${GEOCODER_ENABLED:-true}
+      GEOCODER_URL: ${GEOCODER_URL:-https://nominatim.openstreetmap.org}
+      GEOCODER_EMAIL: ${GEOCODER_EMAIL:-}
+      OSRM_URL: ${OSRM_URL:-http://osrm:5000}
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+
+volumes:
+  pgdata:

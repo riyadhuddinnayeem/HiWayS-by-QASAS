@@ -1,0 +1,168 @@
+@import "tailwindcss";
+
+/* HiWayS dull-green palette. Derived from the logo:
+   black -> moss-950, white -> moss-50, blue border -> moss-600. */
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-moss-50: #f3f6f1;
+  --color-moss-100: #e5ece1;
+  --color-moss-200: #cbd9c5;
+  --color-moss-300: #a9bfa3;
+  --color-moss-400: #86a181;
+  --color-moss-500: #6a8766;
+  --color-moss-600: #536d51;
+  --color-moss-700: #425742;
+  --color-moss-800: #334434;
+  --color-moss-900: #243125;
+  --color-moss-950: #141d16;
+
+  /* Muted gold, used sparingly for bids and highlights */
+  --color-sand-100: #f1ead6;
+  --color-sand-300: #d9c993;
+  --color-sand-500: #b8a15a;
+  --color-sand-700: #7f6d35;
+
+  /* Water and map surroundings (hero map) */
+  --color-water-300: #b9d0d6;
+  --color-water-400: #8fb3bd;
+  --color-sea: #dfeaed;
+  --color-neighbour: #ebede6;
+
+  --color-clay-500: #b0634f;
+  --color-clay-100: #f4e4df;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--color-moss-50);
+    color: var(--color-moss-950);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible { outline: 2px solid var(--color-moss-600); outline-offset: 2px; }
+}
+
+/* ---------- Animated HiWayS wordmark (hero, left side) ---------- */
+/* Bricolage Grotesque for the word, dull green. The S is black like a road and stays where it is; its upper end grows
+   a road to the first bar of the H, a car drives it and stops at four points (see Wordmark.jsx). Sizes marked --wm-*
+   are set by the component from the measured H; the numbers here are only the starting values. The loop lasts 34 s. */
+.wordmark {
+  --wm-fs: 200px; /* laid out at this size; Wordmark.jsx scales the whole thing to the size the page wants */
+  --wm-black: #4a504c; /* the road: dark grey, not black */
+  --wm-edge: #8d948f;
+  --wm-sw: 0.17em;
+  --wm-slot-h: 0.6em;
+  --wm-slot-w: 0.48em;
+  --wm-slot-mb: 0.17em;
+  display: flex;
+  align-items: flex-end;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: max-content;
+  transform-origin: 0 0;
+  margin: 0;
+  padding-top: 0.85em;
+  font-family: "Bricolage Grotesque", var(--font-sans);
+  font-size: var(--wm-fs);
+  font-weight: 800;
+  font-variation-settings: "opsz" 96;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--color-moss-600);
+  isolation: isolate; /* layers: road 0, letters 1, lower car 2, bridge 3, upper car 4, pins 5 */
+}
+.wm-word { position: relative; z-index: 1; }
+.wm-frame { position: relative; }
+.wm-base { display: inline-block; width: 0; height: 0; }
+.wm-slot {
+  position: relative;
+  z-index: 1;
+  display: block;
+  height: var(--wm-slot-h);
+  width: var(--wm-slot-w);
+  margin-left: 0.03em;
+  margin-bottom: var(--wm-slot-mb);
+  flex: none;
+}
+.wm-s { display: block; width: 100%; height: 100%; overflow: visible; }
+.wm-s path { fill: none; stroke-linecap: butt; stroke-linejoin: round; }
+.wm-s .wm-road { stroke: var(--wm-black); stroke-width: var(--wm-sw); }
+.wm-s .wm-dash, .wm-extdash {
+  fill: none;
+  stroke: #f3f6f1;
+  stroke-width: 2px;
+  stroke-dasharray: 7 9;
+  opacity: 0;
+  animation: wm-dash 0.9s linear infinite, wm-dash-show 34s ease infinite;
+}
+@keyframes wm-dash { to { stroke-dashoffset: -16; } }
+@keyframes wm-dash-show { 0%, 13% { opacity: 0; } 17%, 85% { opacity: 1; } 89%, 100% { opacity: 0; } }
+
+/* the road from the S to the H: it grows out of the S's upper end, waits for the car, then withdraws into the S */
+.wm-over { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 0; }
+.wm-ext {
+  fill: none;
+  stroke: var(--wm-black);
+  stroke-width: var(--wm-sw);
+  stroke-linecap: butt;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: -1;
+  animation: wm-grow 34s cubic-bezier(.5, 0, .3, 1) infinite;
+}
+.wm-extdash { stroke-width: 2px; }
+@keyframes wm-grow {
+  0%, 3.5%    { stroke-dashoffset: -1; }
+  12.9%, 85.9% { stroke-dashoffset: 0; }
+  92.6%, 100% { stroke-dashoffset: -1; }
+}
+
+/* location pins: the foot of the H (where the car starts), the tail of the S (where it ends) and two stops between */
+.wm-pin {
+  position: absolute;
+  z-index: 5;
+  width: 0.27em;
+  height: 0.38em;
+  transform: translate(-50%, -100%);
+  fill: var(--color-clay-500);
+  stroke: #fff;
+  opacity: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / .3));
+}
+.wm-pin-small { width: 0.19em; height: 0.27em; fill: var(--color-sand-500); }
+.wm-pin-h { animation: wm-pin-hold 34s ease infinite; }
+.wm-pin-s, .wm-pin-m1, .wm-pin-m2, .wm-pin-m3, .wm-pin-m4 { animation: wm-pin-road 34s ease infinite; }
+@keyframes wm-pin-hold { 0%, 3.5% { opacity: 0; } 6%, 85.9% { opacity: 1; } 92.6%, 100% { opacity: 0; } }
+@keyframes wm-pin-road { 0%, 12% { opacity: 0; } 15.5%, 85.9% { opacity: 1; } 92.6%, 100% { opacity: 0; } }
+
+/* the bridge where the straight run crosses the road that drops into the S: it hides the lower road's dashes and the car */
+.wm-over2 { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.wm-bridge { opacity: 0; animation: wm-pin-road 34s ease infinite; }
+.wm-br-top { fill: var(--wm-black); }
+.wm-br-edge1, .wm-br-edge2 { stroke: var(--wm-edge); stroke-width: 1.6; }
+.wm-br-dash { stroke: #f3f6f1; stroke-width: 2px; stroke-dasharray: 7 9; animation: wm-dash 0.9s linear infinite; }
+
+/* the car (its movement is set in Wordmark.jsx) */
+.wm-car {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0.2em;
+  height: 0.36em;
+  offset-rotate: auto 90deg;
+  offset-distance: 0%;
+  opacity: 0;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / .35));
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wm-s .wm-dash, .wm-extdash, .wm-ext, .wm-pin, .wm-car, .wm-bridge, .wm-br-dash { animation: none; }
+  .wm-s .wm-dash, .wm-extdash, .wm-pin, .wm-car, .wm-bridge { opacity: 0; }
+}
+
+/* Soft floating cards */
+.card-shadow { box-shadow: 0 1px 2px rgb(20 29 22 / .06), 0 8px 24px -12px rgb(20 29 22 / .18); }

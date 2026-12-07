@@ -1,0 +1,1205 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.4cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{longtable}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+\usepackage[hidelinks]{hyperref}
+
+% ---- HiWayS dull-green palette ----
+\definecolor{moss950}{HTML}{141D16}
+\definecolor{moss900}{HTML}{243125}
+\definecolor{moss700}{HTML}{425742}
+\definecolor{moss600}{HTML}{536D51}
+\definecolor{moss400}{HTML}{86A181}
+\definecolor{moss200}{HTML}{CBD9C5}
+\definecolor{moss100}{HTML}{E5ECE1}
+\definecolor{moss50}{HTML}{F3F6F1}
+\definecolor{sand500}{HTML}{B8A15A}
+
+\urlstyle{tt}
+\hypersetup{colorlinks=true,linkcolor=moss700,urlcolor=moss600,citecolor=moss700}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{moss50},
+  frame=single,
+  rulecolor=\color{moss200},
+  breaklines=true,
+  breakatwhitespace=false,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  xleftmargin=0.5em,
+  xrightmargin=0.5em
+}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\renewcommand{\arraystretch}{1.25}
+\setlist{itemsep=0.2em,topsep=0.3em}
+
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\color{moss700}\textbf{HiWayS} Web Documentation}
+\fancyhead[R]{\color{moss700}\leftmark}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\let\textunderscoreorig\_
+\DeclareRobustCommand{\_}{\textunderscore\allowbreak}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\bdt}[1]{\ensuremath{#1}\,\mbox{BDT}}
+
+\begin{document}
+
+% ====================== TITLE PAGE ======================
+\begin{titlepage}
+\centering
+\vspace*{2.5cm}
+\includegraphics[width=4.2cm]{figures/hiways-logo-green.png}\\[1.4cm]
+{\fontsize{34}{40}\selectfont\bfseries\color{moss900} HiWayS}\\[0.4cm]
+{\Large\color{moss700} Intercity Carpooling with Two-Way Bidding}\\[1.2cm]
+{\LARGE\bfseries Web Platform Documentation}\\[0.5cm]
+{\large Architecture, fare model, local setup and VPS deployment}\\[3cm]
+\begin{tabular}{rl}
+\textbf{Project folder} & \path{Website/hiways_trip}\\
+\textbf{Release} & Web platform 0.1.0\\
+\textbf{Frontend} & React, Vite, Tailwind CSS\\
+\textbf{Backend} & FastAPI (Python)\\
+\textbf{Database} & PostgreSQL with PostGIS\\
+\end{tabular}
+\vfill
+{\color{moss600}\today}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ====================== 1 INTRODUCTION ======================
+\section{Introduction}
+
+HiWayS (HighwayShare) is an adaptive intercity carpooling and long-distance transportation platform. Drivers who are travelling long distances find passengers heading the same way, and each passenger is picked up at a point they choose and dropped at the destination they requested. Passengers and drivers agree on the price through a real-time, two-way bidding system.
+
+This document describes the \textbf{web platform}, the first delivery of the project. It contains the public website, the user portal, the administrative dashboard and the backend API that all later clients (including the Flutter rider and driver apps) will share.
+
+\subsection{Scope of this release}
+
+\begin{longtable}{@{}p{0.30\textwidth}p{0.62\textwidth}@{}}
+\toprule
+\textbf{Area} & \textbf{Status in release 0.1.0}\\
+\midrule
+\endhead
+Public website & Home with animated hero, Services, About us, Contact, Rent a car.\\
+Accounts & Sign up with rider/driver roles, log in, profile, change password, role switching.\\
+Admin dashboard & Statistics, user management, admin creation, per-admin permissions, contact messages.\\
+Fare engine & Per-kilometre and per-minute model, driver cost floor, bid range, shared-ride split, overshoot charge. Public estimator on the Services page.\\
+Database & PostgreSQL with the PostGIS extension enabled; users and contact messages stored.\\
+Deployment & Docker Compose stack for a VPS; manual local setup for development.\\
+Bidding backend & Passenger Pool, route-corridor matching, accept and counter-bids, atomic booking, new or ongoing rides, shared-ride fare settlement, WebSocket events (Section~\ref{sec:bidding}). REST and WebSocket.\\
+Bidding screens & The \emph{Trips} page of the website: rider and driver views with a map, live bids and notifications (Section~\ref{sec:screens}).\\
+Address search & Search any town, area or landmark in Bangladesh by name, and real place names for map clicks (Section~\ref{sec:places}).\\
+Pickup scheduling & Riders can book for a chosen time up to 14 days ahead; drivers hold several rides at different times; reminders 30 minutes before a pickup (Section~\ref{sec:scheduling}).\\
+Ratings & After a finished trip the rider and the driver rate each other once (1 to 5 stars and an optional comment); averages are shown beside names; admins can hide abusive ratings (Section~\ref{sec:ratings}).\\
+Not yet built & Recurring trips, driver licence verification, OTP login, payments, mobile apps.\\
+\bottomrule
+\end{longtable}
+
+% ====================== 2 CONCEPT ======================
+\section{Product concept}
+
+\subsection{Booking and bidding flow}
+
+\begin{enumerate}
+  \item A passenger chooses a vehicle category, a pickup point A and a drop-off point B, and submits a travel request with an initial proposed fare to the central \emph{Passenger Pool}.
+  \item A driver finds requests in one of two ways: by selecting a \emph{route corridor}, which filters the pool to requests along or near that path, or by browsing the open pool.
+  \item The driver inspects the passenger's offer and either \textbf{accepts} it or sends a \textbf{counter-bid}.
+  \item The passenger has full authority: accept the counter-bid to confirm the booking, or reject it. A rejected counter-bid leaves the original offer active for the same or other drivers until both sides agree.
+  \item A confirmed trip starts as a new ride or joins a ride that is already in transit.
+\end{enumerate}
+
+\subsection{Dynamic fare splitting}
+
+In a shared ride the cost of each route segment is divided equally and exclusively among the passengers who are on board for that segment. When a passenger gets off, their liability ends immediately and the remaining cost is spread over those still travelling. A passenger is accountable only for the contracted journey from A to B. If they stay on past B, the extra distance and time are measured and added to the fare (see Section~\ref{sec:fare}).
+
+% ====================== 3 ARCHITECTURE ======================
+\section{System architecture}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=1.15cm and 1.5cm,
+  box/.style={rectangle,rounded corners=4pt,draw=moss600,fill=moss100,minimum width=3.1cm,minimum height=1.0cm,align=center,font=\small},
+  db/.style={cylinder,shape border rotate=90,aspect=0.25,draw=moss600,fill=moss200,minimum width=2.8cm,minimum height=1.5cm,align=center,font=\small},
+  arr/.style={-{Stealth[length=2.4mm]},thick,color=moss700}
+]
+\node[box] (web) {React website\\(Vite, Tailwind)};
+\node[box,below=of web] (mob) {Flutter apps\\(later)};
+\node[box,right=2.2cm of $(web)!0.5!(mob)$] (api) {FastAPI backend\\REST and WebSocket};
+\node[db,right=of api] (pg) {PostgreSQL\\+ PostGIS};
+\draw[arr] (web) -- node[above,font=\scriptsize,sloped]{REST} (api);
+\draw[arr] (mob) -- node[below,font=\scriptsize,sloped]{REST, WS} (api);
+\draw[arr] (api) -- node[above,font=\scriptsize]{SQL} (pg);
+\end{tikzpicture}
+\caption{The website and the future mobile apps share one backend and one database.}
+\end{figure}
+
+The backend is the single source of truth. Clients never write to the database directly; they call the REST API (and, in the next phase, the WebSocket endpoints for live location and bid updates).
+
+\subsection{Technology choices}
+
+\begin{longtable}{@{}p{0.20\textwidth}p{0.28\textwidth}p{0.44\textwidth}@{}}
+\toprule
+\textbf{Layer} & \textbf{Technology} & \textbf{Reason}\\
+\midrule
+\endhead
+Frontend & React 19, Vite, Tailwind CSS 4, React Router & Fast builds, reusable components, rapid responsive UI.\\
+Backend & FastAPI, SQLAlchemy 2 (async), asyncpg & Native \code{async/await} and WebSocket support; well suited to matching and fare algorithms.\\
+Database & PostgreSQL 16+ with PostGIS & Relational integrity plus geospatial queries (distance, radius, corridor search).\\
+Authentication & JWT bearer tokens, bcrypt & Stateless API usable by web and mobile alike.\\
+Deployment & Docker Compose, nginx & One command on a VPS; nginx serves the site and proxies \code{/api}.\\
+Optional & Firebase phone OTP or an SMS gateway & Planned for login verification; not part of release 0.1.0.\\
+\bottomrule
+\end{longtable}
+
+% ====================== 4 STRUCTURE ======================
+\section{Repository and folder structure}
+
+The git repository root contains the \code{Website} and \code{Mobile} folders. All web code lives in \path{Website/hiways_trip}.
+
+\begin{lstlisting}
+hiways_trip/
+  README.md                project overview and run instructions
+  docker-compose.yml       db + backend + web for a VPS
+  .env.example             docker compose settings
+  backend/
+    requirements.txt
+    .env.example           local development settings
+    Dockerfile
+    app/
+      main.py              app, CORS, startup (tables + seed)
+      config.py            settings from environment or .env
+      database.py          async engine, sessions, PostGIS extension
+      models.py            users, messages, bidding tables, ratings
+      schemas.py           request/response models, validation
+      security.py          bcrypt hashing, JWT tokens
+      deps.py              current user, admin, permission checks
+      permissions.py       admin permission list
+      seed.py              starter accounts
+      routers/             auth.py, admin.py, public.py
+      services/fare.py     fare engine
+    tests/                 fare and API tests
+  frontend/
+    package.json, vite.config.js, Dockerfile, nginx.conf
+    public/figure/         logo and rate-card figures
+    src/
+      components/          Navbar, AccountMenu, Wordmark,
+                           BangladeshAnimation, ui helpers
+      data/                map (bangladeshGeo.js), road network,
+                           vehicles and the animation's story
+      sim/simulate.js     the animation's ride simulation
+      lib/                 API client, auth context, hooks
+      pages/               public pages, dashboard, admin/*
+  docs/                    this documentation (LaTeX)
+\end{lstlisting}
+
+% ====================== 5 DATABASE ======================
+\section{Database design}
+
+Tables are created automatically at startup. On PostgreSQL the \code{postgis} extension is enabled first, so geometry columns can be added by the next phase without a migration of the setup.
+
+\subsection{Table \texttt{users}}
+
+\begin{longtable}{@{}p{0.22\textwidth}p{0.18\textwidth}p{0.50\textwidth}@{}}
+\toprule
+\textbf{Column} & \textbf{Type} & \textbf{Notes}\\
+\midrule
+\endhead
+\code{id} & integer, PK & Auto-increment identifier.\\
+\code{full\_name} & varchar(120) & Display name.\\
+\code{username} & varchar(40), unique & Lower-case; letters, digits, dot, underscore; 3--30 characters.\\
+\code{email} & varchar(255), unique & Required at sign up; stored lower-case.\\
+\code{phone} & varchar(32), null & Optional.\\
+\code{password\_hash} & varchar(255) & bcrypt hash. The plain password is never stored.\\
+\code{is\_rider} & boolean & Account may request rides.\\
+\code{is\_driver} & boolean & Account may offer rides. One account can be both.\\
+\code{driving\_license} & varchar(64), null & Optional now; will be required for drivers later.\\
+\code{is\_admin} & boolean & Administrator flag.\\
+\code{permissions} & JSON list & Admin permission codes (empty for normal users).\\
+\code{is\_active} & boolean & Deactivated users cannot log in.\\
+\code{created\_at} & timestamptz & Creation time (UTC).\\
+\bottomrule
+\end{longtable}
+
+\subsection{Table \texttt{contact\_messages}}
+
+\begin{longtable}{@{}p{0.22\textwidth}p{0.18\textwidth}p{0.50\textwidth}@{}}
+\toprule
+\textbf{Column} & \textbf{Type} & \textbf{Notes}\\
+\midrule
+\endhead
+\code{id} & integer, PK & Identifier.\\
+\code{name}, \code{email} & varchar & Sender details from the Contact or Rent a car form.\\
+\code{message} & text & Message body. Rental requests are stored here with a \texttt{RENT A CAR REQUEST} header.\\
+\code{is\_read} & boolean & Set by an admin with the \code{manage\_messages} permission.\\
+\code{created\_at} & timestamptz & Receive time (UTC).\\
+\bottomrule
+\end{longtable}
+
+\subsection{Bidding tables}
+
+These tables were added with the bidding backend. They are new, so the application creates them on start-up without touching existing data.
+
+\begin{longtable}{@{}p{0.20\textwidth}p{0.72\textwidth}@{}}
+\toprule
+\textbf{Table} & \textbf{Purpose and main columns}\\
+\midrule
+\endhead
+\code{driver\_vehicles} & The vehicle a driver bids with (one per driver): category, plate, model, seats.\\
+\code{corridors} & A driver's saved route: origin, destination, optional waypoints (\code{via}, a JSON list of latitude and longitude pairs) and a half-width in km.\\
+\code{ride\_requests} & The Passenger Pool: passenger, category, seats, pickup and drop-off (name and coordinates), road distance, \code{offered\_fare}, \code{suggested\_fare}, optional pickup time, \code{status}, \code{expires\_at}.\\
+\code{bids} & A driver's answer to a request: \code{amount}, \code{status} (pending, accepted, rejected, withdrawn, superseded, expired).\\
+\code{rides} & One vehicle journey: driver, category, seat capacity, \code{status}, odometer in km, last position. \code{starts\_at} is the planned start. A partial unique index allows only one ride \emph{in progress} per driver; several waiting (scheduled) rides are allowed.\\
+\code{bookings} & A confirmed passenger on a ride: the agreed fare, contracted distance, seats, status, boarding and alighting odometer and time, \code{final\_fare} and a JSON \code{fare\_detail} with the full calculation. \code{pickup\_time} is the requested time (empty means as soon as possible) and \code{reminded\_at} records that the reminder was sent.\\
+\bottomrule
+\end{longtable}
+
+
+\subsection{Ratings table}
+
+A new table, created automatically on start-up.
+
+\begin{longtable}{@{}p{0.20\textwidth}p{0.72\textwidth}@{}}
+\toprule
+\textbf{Table} & \textbf{Purpose and main columns}\\
+\midrule
+\endhead
+\code{ratings} & One person's rating of the other on one booking: \code{booking\_id}, \code{ride\_id}, \code{rater\_id}, \code{ratee\_id}, \code{ratee\_role} (\code{driver} or \code{passenger}: the side the rated person was on), \code{stars} (1 to 5), optional \code{comment} (at most 500 characters) and the moderation fields \code{is\_hidden}, \code{hidden\_reason}, \code{hidden\_by}, \code{hidden\_at}. The database itself enforces one rating per person per booking (a unique constraint on \code{booking\_id} and \code{rater\_id}) and stars between 1 and 5 (a check constraint), so a double click or two requests at the same moment can never produce two ratings.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Upgrading an existing database}
+\label{sec:upgrade}
+
+On start-up the application creates missing tables (\code{create\_all}) and then runs \code{upgrade\_schema}, a short list of idempotent steps for changes that \code{create\_all} cannot make on an existing database: it adds the scheduling columns (\code{rides.starts\_at}, \code{bookings.pickup\_time}, \code{bookings.reminded\_at}) if they are missing, fills \code{starts\_at} for old rides, and replaces the old ``one open or running ride per driver'' index with ``one ride in progress per driver''. It also gives the permission \code{moderate\_ratings} to every admin who already has \code{manage\_admins} (once; an admin can change that afterwards). On a fresh database it does nothing. The steps are tested on a database laid out like the first release and on a current one. Add a step to the list whenever a model gains a column or an index; Alembic can replace the list later. Take a backup (\code{pg\_dump}) before updating a production server.
+
+% ====================== 6 AUTH ======================
+\section{Authentication, roles and permissions}
+
+\subsection{Sign-in}
+
+Users sign in with a username or an email address. The server verifies the bcrypt hash and returns a signed JWT (HS256) that expires after \code{ACCESS\_TOKEN\_EXPIRE\_MINUTES} (default 720). The browser sends it as \code{Authorization: Bearer <token>}. Deactivated accounts are refused with HTTP 403.
+
+Passwords are limited to 72 bytes because that is the bcrypt input limit; longer values are rejected at validation time instead of being silently cut.
+
+\subsection{Rider and driver roles}
+
+A person registers as a rider, a driver, or both, and can change this later in the dashboard. At least one of the two roles must stay enabled. The driving-licence number is optional during sign up and in the dashboard. It is already stored so it can become mandatory later.
+
+\subsection{Admin permissions}
+
+Admins are a separate privilege. Each admin has an individual list of permissions; every admin endpoint checks the exact permission it needs.
+
+\begin{longtable}{@{}p{0.26\textwidth}p{0.66\textwidth}@{}}
+\toprule
+\textbf{Permission} & \textbf{Allows}\\
+\midrule
+\endhead
+\code{view\_reports} & Dashboard statistics (users, roles, sign-ups per day, messages).\\
+\code{manage\_users} & List and search users; activate or deactivate accounts.\\
+\code{manage\_admins} & Create admins; promote, demote and change permissions.\\
+\code{manage\_messages} & Read contact messages; mark them read or unread.\\
+\code{moderate\_ratings} & Review ratings and hide or show them again.\\
+\bottomrule
+\end{longtable}
+
+\textbf{Safeguards.} An admin cannot deactivate their own account, cannot remove their own admin-management access, and the last active admin with \code{manage\_admins} cannot be demoted. This prevents locking everyone out.
+
+\subsection{Starter accounts}
+
+On start-up the backend creates each demo account below \emph{only if its password is provided} through the environment (\path{backend/.env}, which is git-ignored). No password is stored in the source code, and existing accounts are never overwritten. Set \code{SEED\_DEMO\_ACCOUNTS=false} on a public server.
+
+\begin{longtable}{@{}p{0.28\textwidth}p{0.14\textwidth}p{0.16\textwidth}p{0.28\textwidth}@{}}
+\toprule
+\textbf{Name} & \textbf{Login (email)} & \textbf{Password source (\code{.env})} & \textbf{Role}\\
+\midrule
+\endhead
+Demo Admin & \code{a@gmail.com} & \code{SEED\_ADMIN\_PASSWORD} & Admin, all permissions\\
+Demo Driver & \code{d@gmail.com} & \code{SEED\_DRIVER\_PASSWORD} & Driver (verified, sedan)\\
+Demo Passenger & \code{p@gmail.com} & \code{SEED\_PASSENGER\_PASSWORD} & Rider\\
+\bottomrule
+\end{longtable}
+
+% ====================== 7 API ======================
+\section{REST API reference}
+
+Interactive documentation is generated by FastAPI at \code{/docs} (Swagger UI) when the backend runs. All paths below are prefixed with the API host.
+
+\begingroup\small
+\begin{longtable}{@{}p{0.09\textwidth}p{0.34\textwidth}p{0.20\textwidth}p{0.29\textwidth}@{}}
+\toprule
+\textbf{Method} & \textbf{Path} & \textbf{Access} & \textbf{Purpose}\\
+\midrule
+\endhead
+GET & \path{/api/health} & public & Liveness check.\\
+POST & \path{/api/contact} & public & Submit a contact or rental message.\\
+GET & \path{/api/fare/categories} & public & Rate card of the six vehicle categories.\\
+POST & \path{/api/fare/estimate} & public & Fare, per-km and per-minute rates, bid range.\\
+POST & \path{/api/fare/split} & public & Split a shared ride between passengers.\\
+POST & \path{/api/fare/overshoot} & public & Charge for riding past the destination.\\
+POST & \path{/api/auth/register} & public & Create an account; returns token and user.\\
+POST & \path{/api/auth/login} & public & Log in with username or email.\\
+GET & \path{/api/auth/me} & user & Current user.\\
+PATCH & \path{/api/auth/me} & user & Update profile, roles, licence number.\\
+POST & \path{/api/auth/change-password} & user & Change own password.\\
+GET & \path{/api/admin/permissions} & any admin & List permission codes and labels.\\
+GET & \path{/api/admin/stats} & \code{view\_reports} & Dashboard statistics.\\
+GET & \path{/api/admin/users} & \code{manage\_users} & Search users (\code{q}, \code{role}).\\
+PATCH & \path{/api/admin/users/{id}} & \code{manage\_users} & Activate, deactivate, change roles.\\
+GET & \path{/api/admin/verifications} & \code{manage\_users} & List driver licence and vehicle verification submissions.\\
+POST & \path{/api/admin/verifications/{id}/decision} & \code{manage\_users} & Approve or reject a driver verification submission.\\
+GET & \path{/api/drivers/me/verification} & driver & Current driver's verification status and uploaded documents.\\
+PUT & \path{/api/drivers/me/verification} & driver & Submit or update driving licence and vehicle documents.\\
+GET & \path{/api/admin/admins} & \code{manage\_admins} & List admins.\\
+POST & \path{/api/admin/admins} & \code{manage\_admins} & Create an admin with permissions.\\
+PUT & \path{/api/admin/users/{id}/admin} & \code{manage\_admins} & Promote, demote, set permissions.\\
+GET & \path{/api/admin/messages} & \code{manage\_messages} & List contact messages.\\
+PATCH & \path{/api/admin/messages/{id}} & \code{manage\_messages} & Mark read or unread.\\
+\bottomrule
+\end{longtable}
+\endgroup
+
+The bidding, ride and WebSocket endpoints are listed in Section~\ref{sec:bidding}.
+
+Errors use standard HTTP status codes with a JSON body \code{\{"detail": "..."\}}: 401 not signed in, 403 missing permission or deactivated, 409 duplicate username or email, 422 invalid input.
+
+% ====================== BIDDING ======================
+\section{Bidding, matching and ride lifecycle}
+\label{sec:bidding}
+
+This section describes the Passenger Pool, the two-way bidding and the life of a ride. Everything is available as a REST API (interactive at \path{/docs}) plus a WebSocket for live events. The Flutter apps and the website screens will be built on top of it.
+
+\subsection{Who can do what}
+
+\begin{itemize}
+  \item A \textbf{rider} (rider role on) posts requests, sees and answers bids, and follows their bookings.
+  \item A \textbf{driver} (driver role on) first registers a vehicle, then browses the pool, accepts offers or counters, and runs rides. The pool only shows requests of the driver's own vehicle category.
+  \item One account with both roles can do both, but cannot bid on its own request.
+\end{itemize}
+
+\subsection{State machines}
+
+\begin{longtable}{@{}p{0.16\textwidth}p{0.76\textwidth}@{}}
+\toprule
+\textbf{Object} & \textbf{States and transitions}\\
+\midrule
+\endhead
+Request & \textit{open} $\rightarrow$ \textit{matched} (a booking was confirmed), \textit{cancelled} (by the passenger) or \textit{expired} (time ran out; derived from \code{expires\_at}).\\
+Bid & \textit{pending} $\rightarrow$ \textit{accepted}, \textit{rejected} (passenger said no, or another driver won), \textit{withdrawn} (driver), \textit{superseded} (the same driver sent a newer bid) or \textit{expired} (request cancelled).\\
+Booking & \textit{confirmed} (waiting for pickup) $\rightarrow$ \textit{onboard} $\rightarrow$ \textit{completed}; or \textit{cancelled} before pickup by either side.\\
+Ride & \textit{open} (taking bookings, not moving) $\rightarrow$ \textit{in progress} (first pickup or explicit start) $\rightarrow$ \textit{completed}.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Step by step}
+
+\begin{enumerate}
+  \item The driver registers the vehicle once (\path{PUT /api/drivers/me/vehicle}) and may save corridors.
+  \item The rider posts a request with an offered fare (\path{POST /api/requests}). The response contains the engine's fair fare and bid range, and the request is pushed to online drivers of that category.
+  \item The driver reads the pool (\path{GET /api/pool}) and either \textbf{accepts} the offer or sends a \textbf{counter-bid}.
+  \item \textbf{Accept}: the passenger already named that price, so the booking is confirmed immediately.
+  \item \textbf{Counter-bid}: the passenger sees it, then accepts it (booking confirmed at the counter price) or rejects it. A rejection leaves the original offer open for the same or other drivers. A driver's newer counter replaces the older one.
+  \item Confirmation creates a \textbf{new ride}, or the booking \textbf{joins the driver's ongoing ride} when it has free seats. The driver then picks up and drops off passengers while sending GPS pings.
+\end{enumerate}
+
+\subsection{Matching: open pool, corridor and radius}
+
+\begin{longtable}{@{}p{0.22\textwidth}p{0.70\textwidth}@{}}
+\toprule
+\textbf{Mode} & \textbf{Rule}\\
+\midrule
+\endhead
+Open pool & No filter: every open, unexpired request of the driver's vehicle category, except the driver's own.\\
+Corridor & \path{GET /api/pool?corridor_id=...}. A corridor is a route polyline: origin, optional waypoints, destination, and a half-width $w$ (default 15 km). A request matches when the pickup and the drop-off are both within $w$ km of the polyline, and the pickup lies before the drop-off along it (the rider travels in the corridor's direction).\\
+Radius & \path{GET /api/pool?near_lat=...&near_lng=...&radius_km=...}. Keeps pickups within the radius and sorts them nearest first. It can be combined with a corridor.\\
+\bottomrule
+\end{longtable}
+
+Waypoints matter because real highways bend. Dhaka to Chattogram runs about 50 km north of the straight line through Comilla, so a straight corridor would miss Comilla; adding Comilla and Feni as waypoints fixes that. Distances use a local flat projection and great-circle (haversine) lengths, and run in the application so they behave the same on PostgreSQL and SQLite.
+
+\subsection{Price rules}
+
+\begin{itemize}
+  \item All fares are multiples of 5 BDT.
+  \item An offer or counter-bid must lie between 50\% and 300\% of the engine's fair fare for the trip (Section~\ref{sec:fare}). This blocks typing mistakes and absurd prices; the suggested bid range is much narrower.
+  \item A counter-bid equal to the offer is refused: use accept.
+  \item Road distance is the straight-line distance times 1.25 unless the app sends a routed distance (it must be plausible against the points).
+  \item Pickup and drop-off must both be in Bangladesh (a coarse check on the server, refined on screen by the geocoder's country, Section~\ref{sec:places}).
+  \item A rider can hold at most 5 open requests.
+\end{itemize}
+
+\subsection{Confirmation is atomic}
+
+Confirming a booking runs in one database transaction:
+\begin{enumerate}
+  \item Check that the driver's vehicle category matches and that there is room: seats for a new ride, or free seats on the ongoing ride.
+  \item Move the request from \textit{open} to \textit{matched} with one conditional \code{UPDATE ... WHERE status = 'open'}. If two drivers confirm at the same moment, exactly one update succeeds; the other receives HTTP 409. This was verified on PostgreSQL with simultaneous requests.
+  \item Create the ride if the driver has none (a partial unique index guarantees one running ride per driver even under races), then create the booking.
+  \item Mark the winning bid accepted and reject every other pending bid on the request.
+\end{enumerate}
+If any step fails the transaction is rolled back and nothing changes.
+
+\subsection{Endpoint reference}
+
+\begingroup\small
+\begin{longtable}{@{}p{0.09\textwidth}p{0.40\textwidth}p{0.11\textwidth}p{0.30\textwidth}@{}}
+\toprule
+\textbf{Method} & \textbf{Path} & \textbf{Who} & \textbf{Purpose}\\
+\midrule
+\endhead
+PUT, GET & \path{/api/drivers/me/vehicle} & driver & Register or read the vehicle.\\
+GET, POST & \path{/api/drivers/me/corridors} & driver & List or save corridors (with waypoints).\\
+DELETE & \path{/api/drivers/me/corridors/{id}} & driver & Delete a corridor.\\
+POST & \path{/api/requests} & rider & Post a request with an offered fare.\\
+GET & \path{/api/requests/mine} & user & Own requests (optional status filter).\\
+GET & \path{/api/requests/{id}} & owner, driver & Request details; the owner also sees all bids.\\
+GET & \path{/api/requests/{id}/bids} & owner & Bids on the request.\\
+POST & \path{/api/requests/{id}/cancel} & owner & Cancel an open request.\\
+GET & \path{/api/pool} & driver & The Passenger Pool (filters above; \path{sort}, \path{leaving_within_hours}).\\
+POST & \path{/api/requests/{id}/accept} & driver & Agree to the offer: booking confirmed.\\
+POST & \path{/api/requests/{id}/bids} & driver & Counter-bid \code{\{"amount": 3500\}}.\\
+GET & \path{/api/bids/mine} & driver & The driver's bids.\\
+POST & \path{/api/bids/{id}/withdraw} & driver & Withdraw a pending bid.\\
+POST & \path{/api/bids/{id}/accept} & owner & Accept a counter-bid: booking confirmed.\\
+POST & \path{/api/bids/{id}/reject} & owner & Reject it; the offer stays open.\\
+GET & \path{/api/bookings/mine} & user & Own bookings with ride, driver, vehicle, live location.\\
+GET & \path{/api/bookings/{id}} & passenger & One booking.\\
+POST & \path{/api/bookings/{id}/cancel} & passenger & Cancel before pickup.\\
+GET & \path{/api/rides} & driver & All waiting and running rides (running first, then by planned start).\\
+GET & \path{/api/rides/active} & driver & The ride the driver is on: the running one, otherwise the next waiting one.\\
+GET & \path{/api/rides/{id}} & driver, passenger & Ride (driver) or own booking view (passenger).\\
+POST & \path{/api/rides/{id}/start} & driver & Start the ride (the first pickup also starts it).\\
+POST & \path{/api/rides/{id}/location} & driver & GPS ping; grows the odometer while in progress.\\
+POST & \path{/api/rides/{id}/bookings/{bid}/pickup} & driver & Passenger boards.\\
+POST & \path{/api/rides/{id}/bookings/{bid}/dropoff} & driver & Passenger gets off; final fare is calculated.\\
+POST & \path{/api/rides/{id}/bookings/{bid}/cancel} & driver & Cancel a booking not picked up.\\
+POST & \path{/api/rides/{id}/complete} & driver & Finish; refused while anyone is aboard.\\
+GET & \path{/api/places/search?q=...} & user & Find places by name (3 or more characters).\\
+GET & \path{/api/places/reverse?lat=..&lng=..} & user & Place name at a map point, with its country.\\
+WS & \path{/ws?token=JWT} & user & Live events (below).\\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\subsection{Ride lifecycle and fare settlement}
+\label{sec:settlement}
+
+Each passenger agreed a price for their own journey A to B through bidding. When a passenger gets off, their final fare is calculated and fixed. The rule combines the negotiated price with the equal split of each stretch of road:
+\[
+\text{solo price } P=\text{agreed fare}+\text{overshoot charge},\qquad
+\text{final fare}=P\times s
+\]
+where $s$ is the passenger's average share of the vehicle while aboard. Stretches are measured on the ride's odometer (the sum of the driver's GPS pings). For a stretch of length $\ell$ with $n$ seats occupied, a booking of $k$ seats carries $k/n$ of it:
+\[
+s=\frac{1}{L}\sum_{\text{stretches}}\ell\cdot\frac{k}{n},\qquad L=\text{distance ridden}
+\]
+A new stretch starts whenever someone boards or leaves, so the split is recalculated at each event. A passenger who rides alone pays exactly the agreed price ($s=1$). When two identical passengers share a whole journey each pays half. A passenger's liability ends at drop-off: everybody who shared their stretches is already known, so later passengers cannot change an amount that is already final.
+
+\textbf{Worked example.} A rider named A agreed 3,400 BDT for 100 km. A second rider B boards at km 30, agreed 1,800 BDT for 50 km, and leaves at km 80. A is alone for 30 km, with B for 50 km and alone for 20 km, so $s_A=(30+25+20)/100=0.75$ and A pays $3{,}400\times0.75=\bdt{2{,}550}$. B shared the entire ride with A, so $s_B=0.5$ and B pays $1{,}800\times0.5=\bdt{900}$.
+
+\textbf{Riding past the destination.} A passenger has overshot when they leave more than 2 km from their destination \emph{and} have ridden more than 110\% of the contracted distance. The extra distance and time are priced by the fare engine's overshoot charge (Section~\ref{sec:fare}) and added to $P$. Example: a 100 km booking at 3,000 BDT that continues for 40 more km and 200 minutes in total is charged 1,450 BDT extra (distance 1,330 plus delay 120), so $P=\bdt{4{,}450}$ before the share is applied.
+
+\textbf{Fallbacks.} Without GPS pings the odometer does not move; the fare is then the agreed price. An unknown exit point disables overshoot detection. A single ping jump longer than 100 km moves the marker but is not added to the odometer.
+
+\subsection{Real-time events}
+
+Connect to \path{/ws?token=JWT} with the same token used for the REST API (browsers cannot set headers on a WebSocket). The server sends JSON objects \code{\{"type", "data", "ts"\}}. Sending the text \code{ping} returns \code{pong}.
+
+\begin{longtable}{@{}p{0.22\textwidth}p{0.18\textwidth}p{0.48\textwidth}@{}}
+\toprule
+\textbf{Event} & \textbf{Sent to} & \textbf{When}\\
+\midrule
+\endhead
+\code{request.new} & online drivers of the category & A request enters the pool.\\
+\code{bid.countered} & the passenger & A driver sends a counter-bid.\\
+\code{bid.rejected} & the driver & The passenger rejected the bid, or another driver won.\\
+\code{bid.withdrawn} & the passenger & A driver withdrew a bid.\\
+\code{request.cancelled} & drivers with pending bids & The passenger cancelled the request.\\
+\code{booking.confirmed} & both sides & A booking was confirmed.\\
+\code{booking.pickedup} & the passenger & The driver marked the pickup.\\
+\code{ride.started}, \code{ride.location} & booked passengers & The ride started; each GPS ping.\\
+\code{booking.reminder} & passenger and driver & 30 minutes before a scheduled pickup.\\
+\code{booking.completed} & the passenger & Drop-off, with the final fare and its breakdown.\\
+\code{booking.cancelled} & the other side & A booking was cancelled.\\
+\code{rating.received} & the person rated & Someone rated them (stars and which side only; the comment is not pushed).\\
+\bottomrule
+\end{longtable}
+
+Delivery is best effort and the REST API is always the source of truth: a client that was offline reloads its lists. Connections are held in the memory of one backend process; to run several workers, replace the sender with Redis or PostgreSQL \code{LISTEN/NOTIFY}.
+
+\subsection{Scheduling pickups}
+\label{sec:scheduling}
+
+A request is either \emph{as soon as possible} (no pickup time) or for a chosen time. Times are stored in UTC; a time sent without a zone is read as Bangladesh time (UTC+6, no daylight saving).
+
+\begin{longtable}{@{}p{0.24\textwidth}p{0.68\textwidth}@{}}
+\toprule
+\textbf{Rule} & \textbf{Detail}\\
+\midrule
+\endhead
+Allowed times & At least 10 minutes and at most 14 days from now. A request sent for a time in the past or too far ahead is refused (HTTP 422).\\
+How long it stays open & A scheduled request stays open until 15 minutes after its pickup time, so drivers can plan ahead. As-soon-as-possible requests expire after the time the rider chose (30 minutes to 24 hours).\\
+Pool & Every card shows the pickup time. The pool can be sorted by \emph{soonest pickup} (\path{sort=pickup}; as-soon-as-possible requests count from when they were posted) and limited to pickups due within a number of hours (\path{leaving_within_hours=24}).\\
+Which ride a booking joins & A booking joins one of the driver's rides only when the times fit. A ride in progress also takes as-soon-as-possible pickups and pickups due within 30 minutes. A waiting ride takes pickups within 2 hours of its planned start. Otherwise the booking gets a ride of its own, at its own time. Seats and vehicle class must also fit; a full ride only blocks requests for its own time.\\
+Several rides per driver & A driver can hold rides on different days or hours, for example one now and one tomorrow at 08:00. They are listed with the running one first, then by planned start (\path{GET /api/rides}).\\
+Starting a ride & A scheduled ride can be started up to 3 hours before its time (HTTP 409 with the time otherwise), and only one ride can be in progress at a time (enforced by the database and checked first for a clear message).\\
+Reminders & A background task checks every minute and sends a \code{booking.reminder} event once, 30 minutes before the pickup, to the passenger and to the driver. It is recorded in \code{reminded\_at} before sending, so a failed push never produces a second reminder. Cancelled bookings get none. Settings: \code{REMINDERS\_ENABLED} and \code{REMINDER\_INTERVAL}.\\
+\bottomrule
+\end{longtable}
+
+The sharing window and the other limits are constants in \code{services/scheduling.py}. The reminder task runs once per backend process; with several workers run it in only one.
+
+
+\subsection{Place search}
+\label{sec:places}
+
+Passengers, drivers and corridors choose places by name instead of from a fixed list. The browser never talks to a geocoder directly: it calls \path{/api/places/search} and \path{/api/places/reverse}, and the backend asks a Nominatim-compatible geocoder (OpenStreetMap's public server by default).
+
+\begin{longtable}{@{}p{0.22\textwidth}p{0.70\textwidth}@{}}
+\toprule
+\textbf{Topic} & \textbf{How it works}\\
+\midrule
+\endhead
+Search & \path{GET /api/places/search?q=Savar} returns up to 6 places in Bangladesh as \code{name}, \code{detail} (district and division), \code{lat}, \code{lng} and \code{kind}. At least 3 characters are needed. Results at the same spot are merged and malformed rows are dropped.\\
+Reverse lookup & \path{GET /api/places/reverse?lat=..&lng=..} names a clicked map point and reports its \code{country}. The result is \code{null} for unnamed places such as open water.\\
+Country guard & Search is restricted to Bangladesh. A clicked point whose country is not Bangladesh is taken back on the screen with a warning, and the server refuses a request whose points are clearly outside a coarse box around the country (Section~\ref{sec:bidding}).\\
+Politeness & Every call to the upstream server is spaced at least 1.1 seconds apart (all users share one queue, and a long queue is refused instead of making users wait), carries an identifying \code{User-Agent}, and the optional contact address is sent only when configured.\\
+Caching & Answers are cached in memory: searches for 24 hours, reverse lookups for 7 days (points are rounded to about 110 m). Failures are never cached.\\
+Abuse limits & Only signed-in users can search, and each user has 40 lookups per minute (HTTP 429 beyond that).\\
+Failure behaviour & If the geocoder is off, slow or failing the API answers 503. The screen then shows a short notice and still offers the 42 built-in cities (typed matches and the popular list), recent places and the map, so booking is never blocked.\\
+\bottomrule
+\end{longtable}
+
+\textbf{On screen.} Each place field is a search box. With nothing typed it offers the places used recently (kept in the browser only) and the popular cities. After three characters the matching built-in cities appear at once and the geocoder's results follow. The arrow keys, Enter and Escape work, and text that was typed but not chosen is discarded when the field loses focus, so a field never holds a place that has no coordinates. The details of the chosen place (district and division) are shown under the field. The \emph{Map} button still lets the user click an exact spot; it is named at once after the nearest city and then replaced by the real place name when the reverse lookup answers.
+
+\textbf{Settings.}
+
+\begin{longtable}{@{}p{0.28\textwidth}p{0.64\textwidth}@{}}
+\toprule
+\textbf{Variable} & \textbf{Meaning}\\
+\midrule
+\endhead
+\code{GEOCODER\_ENABLED} & \code{false} switches address search off (the screens fall back to the city list).\\
+\code{GEOCODER\_URL} & Base address of a Nominatim-compatible service. Default: OpenStreetMap's public server.\\
+\code{GEOCODER\_EMAIL} & Optional contact address that the Nominatim usage policy asks heavy users to send.\\
+\bottomrule
+\end{longtable}
+
+\textbf{Production note.} The public OpenStreetMap server is meant for light use: at most one request per second, no bulk lookups, and the data is under the ODbL licence (the map and the search results show the OpenStreetMap credit). A busy public site should run its own Nominatim instance for Bangladesh (the regional extract is small) or use a commercial geocoder with a compatible API, and set \code{GEOCODER\_URL}. Nothing else changes.
+
+
+\subsection{Ratings}
+\label{sec:ratings}
+
+After a trip is finished the rider and the driver can rate each other. Ratings build trust: a rider sees how other riders rated a driver before accepting a bid, and a driver sees how drivers rated a passenger before accepting a request.
+
+\textbf{Rules} (all in \path{app/services/ratings.py}, checked by the server):
+\begin{itemize}
+  \item A trip can be rated once the passenger has been dropped off (booking status \emph{completed}). A booking that was cancelled, or is still waiting or on board, cannot be rated.
+  \item The passenger rates the driver and the driver rates the passenger, one rating each per booking: 1 to 5 whole stars and an optional comment of at most 500 characters. Blank comments are dropped and control characters are removed.
+  \item A rating can be given for 14 days after the drop-off. It cannot be changed or deleted by its author, so that a rating is not a bargaining tool; a second attempt answers 409. Two requests sent at the same moment produce one rating (the database allows only one).
+  \item Only people who were on the trip can see or rate it; anyone else gets 404, so a trip is never revealed.
+  \item The score is kept separately for each side: a person who both rides and drives has a rating as a passenger and a rating as a driver.
+  \item Other people see only the average (one decimal) and the number of ratings, shown as ``4.6 (12)'' or ``New'' when nobody has rated yet. The comments and the spread of stars are seen only by the person rated.
+  \item A hidden rating (moderation, below) is excluded everywhere: averages, counts and lists.
+\end{itemize}
+
+\textbf{Where ratings appear.} Beside the driver's name on each bid and on the booking; beside the passenger's name in the Passenger Pool, in the driver's ride panel and in the notification of a new request. The same numbers are included in the booking, bid and request payloads of the API.
+
+\begingroup\small
+\begin{longtable}{@{}p{0.09\textwidth}p{0.34\textwidth}p{0.20\textwidth}p{0.29\textwidth}@{}}
+\toprule
+\textbf{Method} & \textbf{Path} & \textbf{Access} & \textbf{Purpose}\\
+\midrule
+\endhead
+POST & \path{/api/bookings/{id}/rating} & trip member & Rate the other person: \code{stars} (1 to 5), optional \code{comment}. 201; 409 if not finished, already rated or after 14 days.\\
+GET & \path{/api/bookings/{id}/rating} & trip member & Whether I can rate this trip, whom, why not, and what I gave.\\
+GET & \path{/api/ratings/pending} & user & Finished trips I have not rated yet and can still rate, newest first (as rider and as driver).\\
+GET & \path{/api/ratings/me} & user & My average, count and star spread as driver and as passenger, and the ratings (with comments) others gave me (\code{limit}, \code{offset}).\\
+GET & \path{/api/users/{id}/ratings} & user & Another person's averages and spread; never comments.\\
+GET & \path{/api/admin/ratings} & \code{moderate\_ratings} & List ratings with both people's names; filters \code{hidden}, \code{max\_stars}, \code{with\_comment}; paged.\\
+POST & \path{/api/admin/ratings/{id}/visibility} & \code{moderate\_ratings} & Hide (with an optional reason) or show a rating again.\\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\textbf{Screens.} The Trips page shows a card ``Rate your recent trip'' for every finished trip not yet rated, for riders and for drivers: five stars (mouse, touch or keyboard: arrow keys, Home, End or the keys 1 to 5), a comment box with a counter, the number of days left and a reminder that a rating cannot be changed. The trip lists show ``You rated 4 stars'' afterwards. The account dashboard has a \emph{Your ratings} card with the average and star spread as a passenger and as a driver and the latest comments. Admins with \code{moderate\_ratings} see a \emph{Ratings} page with filters (hidden, low stars, with comment), the two people involved, and \emph{Hide} (with a reason) or \emph{Show again}.
+
+\textbf{Design choices and limits.} Ratings are immutable and visible to the averages at once; a ``blind'' period (ratings revealed only when both sides have rated) and a reply to a rating are possible later without changing the data. Retaliation is limited because other people never see comments and moderators can hide abuse. There is no minimum number of ratings before an average is shown; the count is shown beside it so that a single rating is not mistaken for a track record.
+
+\subsection{Known limits of this release}
+
+\begin{itemize}
+  \item Road distance is estimated (straight line $\times$ 1.25) unless the client sends a routed distance.
+  \item Search results and names depend on the OpenStreetMap data of the area; very small places may be missing, and the Bangladesh check on the server is only a coarse box (the screen also uses the geocoder's country).
+  \item Pool queries filter in the application after a category and status query. At national scale this should move to PostGIS geometry columns with a spatial index; the interfaces will not change.
+  \item There are no payments or driver verification yet, and a driver can have one vehicle.
+  \item A rating cannot be edited or answered, and ratings are not hidden until both sides have rated (see Section~\ref{sec:ratings} for the reasons); an admin can hide an abusive rating.
+  \item A booked pickup time cannot be edited yet (cancel and book again), and there are no recurring trips or driver availability calendar.
+  \item The tables are created automatically but there are no database migrations yet; changing an existing table needs a manual \code{ALTER TABLE} or Alembic.
+\end{itemize}
+
+
+% ====================== 8 FARE ======================
+\section{Fare determination}
+\label{sec:fare}
+
+The goal of the fare model is a price per kilometre and per minute that is reasonable for the passenger and sustainable for the driver. It is implemented in \code{backend/app/services/fare.py} and exposed through the public estimator.
+
+\subsection{Rate card}
+
+The model starts from the HiWayS summary rate card shown in Figure~\ref{fig:ratecard} and the table below it.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/rate-card.jpg}
+\caption{Summary rate card supplied for the project.}
+\label{fig:ratecard}
+\end{figure}
+
+\textbf{Rate card values used by the engine (BDT)}
+
+\begin{longtable}{@{}p{0.25\textwidth}p{0.11\textwidth}p{0.12\textwidth}p{0.17\textwidth}p{0.19\textwidth}@{}}
+\toprule
+\textbf{Category} & \textbf{Seats} & \textbf{Fuel / km} & \textbf{All-inclusive fare / km} & \textbf{Daily body rent}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Category} & \textbf{Seats} & \textbf{Fuel / km} & \textbf{All-inclusive fare / km} & \textbf{Daily body rent}\\
+\midrule
+\endhead
+Sedan (Axio, Premio) & 4 & 10--25 & 25--50 & 3,000--4,500\\
+Executive MPV (New Noah, Voxy) & 6--7 & 12--22 & 35--65 & 5,000--6,000\\
+Standard Microbus (Noah, HiAce) & 8--11 & 12--28 & 40--70 & 4,000--5,500\\
+Grand Cabin / High-Roof Micro & 12--15 & 20--40 & 55--90 & 6,000--9,000\\
+Luxury SUV (Prado, Fortuner) & 7 & 25--40 & 80--150+ & 12,000--22,000\\
+Tourist Minibus (Coaster) & 22--29 & 35--50 & 80--130 & 10,000--16,000\\
+\bottomrule
+\end{longtable}
+
+\subsection{Design principles}
+
+\begin{enumerate}
+  \item \textbf{Longer trips are cheaper per kilometre.} Short trips carry the same pickup and idle overhead, so they use the high end of the card; long highway trips use the low end.
+  \item \textbf{Time is charged only for delay.} Travel at normal speed is already paid by the per-km rate. Only minutes beyond the normal travel time are charged, so passengers never pay for time that the driver or the route caused.
+  \item \textbf{The driver never loses money.} A cost floor built from fuel and body rent limits how low a suggested bid can go.
+  \item \textbf{Everything stays inside the published card.} Rates never leave the minimum and maximum of the category.
+\end{enumerate}
+
+\subsection{Formulas}
+
+Let $d$ be the trip distance in km, $T$ the actual trip time in minutes, and for a category let $r_{\min}, r_{\max}$ be the fare per km range, $f_{\min}, f_{\max}$ the fuel range, and $R$ the midpoint of the daily body rent.
+
+\textbf{Length weight.} Short trips ($d\le d_s=30$ km) get weight 0 and long trips ($d\ge d_l=300$ km) get weight 1, with a logarithmic transition:
+\[
+w(d)=\min\!\left(1,\max\!\left(0,\;\frac{\ln d-\ln d_s}{\ln d_l-\ln d_s}\right)\right)
+\]
+
+\textbf{Rate per km.}
+\[
+r(d)=r_{\max}-(r_{\max}-r_{\min})\,w(d)
+\]
+
+\textbf{Normal travel time and delay.} With a free-flow speed $v=50$ km/h:
+\[
+m(d)=\frac{60\,d}{v},\qquad \Delta=\max\bigl(0,\;T-m(d)\bigr)
+\]
+
+\textbf{Rate per minute.} A fixed share $\tau=0.12$ of the value of one minute of normal travel at the category's mid fare $\bar r=(r_{\min}+r_{\max})/2$:
+\[
+p=\tau\,\bar r\,\frac{v}{60}
+\]
+
+\textbf{Fare for the vehicle.} The minimum fare is five kilometres at the short-trip rate. Results are rounded to the nearest 5 BDT:
+\[
+F=\max\bigl(r(d)\,d+p\,\Delta,\;5\,r_{\max}\bigr)
+\]
+
+\textbf{Driver cost floor.} The fuel rate follows the same length weight, and body rent is spread over a reference of 400 km per rented day:
+\[
+C(d)=\left(f_{\max}-(f_{\max}-f_{\min})\,w(d)+\frac{R}{400}\right)d
+\]
+
+\textbf{Suggested bid range} shown to passengers and drivers:
+\[
+\bigl[\,\max\bigl(C(d),\,0.85\,F\bigr),\;1.25\,F\,\bigr]
+\]
+
+For every category and for distances from 10 km to 450 km the automated tests confirm that $F>C(d)$, so the driver cost is always covered.
+
+\subsection{Per-minute rates}
+
+\begin{longtable}{@{}p{0.45\textwidth}p{0.25\textwidth}@{}}
+\toprule
+\textbf{Category} & \textbf{Rate per minute of delay}\\
+\midrule
+\endhead
+Sedan & 3.75 BDT\\
+Executive MPV & 5.00 BDT\\
+Standard Microbus & 5.50 BDT\\
+Grand Cabin / High-Roof Micro & 7.25 BDT\\
+Luxury SUV & 11.50 BDT\\
+Tourist Minibus & 10.50 BDT\\
+\bottomrule
+\end{longtable}
+
+\subsection{Resulting fares}
+
+Rate per km, total vehicle fare and driver cost floor (BDT) at normal traffic:
+
+\begingroup\small
+\begin{longtable}{@{}p{0.25\textwidth}*{3}{>{\raggedright\arraybackslash}p{0.21\textwidth}}@{}}
+\toprule
+\textbf{Category} & \textbf{30 km} & \textbf{100 km} & \textbf{300 km}\\
+ & \scriptsize rate / fare / floor & \scriptsize rate / fare / floor & \scriptsize rate / fare / floor\\
+\midrule
+\endhead
+Sedan & 50.0/1,500/1,030 & 36.9/3,695/2,655 & 25.0/7,500/5,810\\
+Executive MPV & 65.0/1,950/1,070 & 49.3/4,930/3,050 & 35.0/10,500/7,725\\
+Standard Microbus & 70.0/2,100/1,195 & 54.3/5,430/3,150 & 40.0/12,000/7,160\\
+Grand Cabin/Micro & 90.0/2,700/1,760 & 71.7/7,170/4,830 & 55.0/16,500/11,625\\
+Luxury SUV & 150.0/4,500/2,475 & 113.4/11,340/7,465 & 80.0/24,000/20,250\\
+Tourist Minibus & 130.0/3,900/2,475 & 103.9/10,385/7,465 & 80.0/24,000/20,250\\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\textbf{Worked example.} A sedan travels 150 km and the trip takes 195 minutes. Normal time is $60\cdot150/50=180$ minutes, so the delay is 15 minutes. The rate is $r(150)=32.53$ BDT/km, giving a distance charge of 4,880 BDT. The time charge is $15\times3.75\approx55$ BDT. The vehicle fare is \bdt{4,935}, the driver floor is \bdt{3,585} and the suggested bid range is \bdt{4,195} to \bdt{6,170}.
+
+\subsection{Splitting a shared ride}
+
+The per-km rate $r$ is fixed once from the \emph{whole route} distance, so it does not change when someone leaves. Each segment $i$ of length $\ell_i$ costs $c_i=r\,\ell_i$ (plus any delay charge on that segment). The cost is divided equally among the $n_i$ passengers aboard:
+\[
+\text{share}_{i,j}=\frac{c_i}{n_i},\qquad
+\text{total}_j=\sum_{i\,\in\,\text{aboard}(j)}\text{share}_{i,j}
+\]
+
+\textbf{Worked example.} A microbus route has three segments of 60, 90 and 90 km (240 km in total, $r=42.91$ BDT/km). Passenger A rides the whole route, B leaves after the first segment and C boards for the last two.
+
+\begin{longtable}{@{}p{0.12\textwidth}p{0.10\textwidth}p{0.16\textwidth}p{0.20\textwidth}p{0.20\textwidth}@{}}
+\toprule
+\textbf{Segment} & \textbf{km} & \textbf{Cost (BDT)} & \textbf{Aboard} & \textbf{Each pays}\\
+\midrule
+\endhead
+1 & 60 & 2,574.44 & A, B & 1,287.22\\
+2 & 90 & 3,861.66 & A, C & 1,930.83\\
+3 & 90 & 3,861.66 & A, C & 1,930.83\\
+\bottomrule
+\end{longtable}
+
+Totals after rounding to 5 BDT: A pays \bdt{5,150}, B pays \bdt{1,285} and C pays \bdt{3,860}. Together this is 10,295 BDT, equal to the whole-vehicle fare (10,300 BDT) apart from rounding. A passenger who left pays nothing for the remaining segments, and the remaining cost is carried only by those still aboard.
+
+\subsection{Riding past the destination}
+
+If a passenger stays aboard beyond their drop-off point, the system measures the extra distance $e$ and extra time $t_e$. The rate follows the \emph{total} distance travelled by that passenger, and time is charged only for delay beyond normal time for the extra distance:
+\[
+\text{extra}=r(d+e)\,e+p\,\max\bigl(0,\;t_e-m(e)\bigr)
+\]
+Example: a sedan passenger booked 100 km, then stays for 20 more km taking 54 minutes. The rate is 34.95 BDT/km, the distance charge is 700 BDT, the delay is $54-24=30$ minutes and the time charge is 110 BDT, so the extra fare is \bdt{810}.
+
+\subsection{Tunable constants}
+
+\begin{longtable}{@{}p{0.30\textwidth}p{0.12\textwidth}p{0.46\textwidth}@{}}
+\toprule
+\textbf{Constant} & \textbf{Value} & \textbf{Meaning}\\
+\midrule
+\endhead
+\code{SHORT\_TRIP\_KM} & 30 & At or below this distance the maximum rate applies.\\
+\code{LONG\_TRIP\_KM} & 300 & At or above this distance the minimum rate applies.\\
+\code{REF\_SPEED\_KMH} & 50 & Normal intercity travel speed.\\
+\code{TIME\_FACTOR} & 0.12 & Share of a minute's normal fare charged per delay minute.\\
+\code{REF\_DAILY\_KM} & 400 & Distance used to spread daily body rent in the cost floor.\\
+\code{MINIMUM\_FARE\_KM} & 5 & Minimum fare equals this many km at the maximum rate.\\
+\code{BID\_LOW\_FACTOR} & 0.85 & Lowest suggested bid relative to the fare.\\
+\code{BID\_HIGH\_FACTOR} & 1.25 & Highest suggested bid relative to the fare.\\
+\code{ROUND\_TO} & 5 & Fares are rounded to the nearest 5 BDT.\\
+\bottomrule
+\end{longtable}
+
+These constants are the first values to calibrate once real trip data is available, for example by comparing suggested fares with accepted bids.
+
+% ====================== 9 UI ======================
+\section{Web interface}
+
+\subsection{Pages}
+
+\begin{longtable}{@{}p{0.22\textwidth}p{0.70\textwidth}@{}}
+\toprule
+\textbf{Page} & \textbf{Content}\\
+\midrule
+\endhead
+Home & Hero with the HiWayS wordmark animation and motto on the left, Bangladesh ride animation on the right; how it works, fare splitting, vehicle classes.\\
+Services & Service overview and an interactive fare estimator.\\
+About us & Mission and the team: Sagor Ahmed, Riyadh Uddin Nayeem, Majedul Islam Shakib.\\
+Contact & Message form stored for admins.\\
+Rent a car & Rate card table and a rental request form.\\
+Account menu (top right) & Log in, Sign up, Admin login; after sign in: my trips, my account, admin dashboard (admins), log out.\\
+Sign up & Rider, driver or both; optional driving licence for drivers.\\
+Trips & Rider and driver screens for the Passenger Pool, bidding and rides, and the cards for rating finished trips (Sections~\ref{sec:screens} and~\ref{sec:ratings}).\\
+User dashboard & Your ratings, roles, profile, password.\\
+Admin dashboard & Overview, Users, Admins and permissions, Messages, Ratings.\\
+\bottomrule
+\end{longtable}
+
+The footer contains only the navigation links and a copyright line.
+
+\subsection{Trips and bidding screens}
+\label{sec:screens}
+
+The \emph{Trips} page (\path{/trips}, opened from the account menu or the hero buttons) is the web client of the bidding API in Section~\ref{sec:bidding}. An account with both roles gets a Rider / Driver switch. A small indicator shows whether the live connection is up; a toast appears for every important event, and lists refresh by themselves.
+
+\textbf{Map.} The map is Leaflet with OpenStreetMap tiles (needs internet). Pickup and drop-off are chosen by searching for a town, area or landmark (Section~\ref{sec:places}), or by pressing \emph{Map} beside a field and clicking the exact spot; a clicked point gets its real place name from a reverse lookup.
+
+\begin{longtable}{@{}p{0.17\textwidth}p{0.75\textwidth}@{}}
+\toprule
+\textbf{View} & \textbf{What it does}\\
+\midrule
+\endhead
+Rider: request & Vehicle class, passengers, pickup and drop-off, and the pickup time: \emph{as soon as possible} or \emph{schedule for later} with a date-time picker and shortcuts (in 2 hours, tomorrow 8:00 or 18:00). As soon as both points are set the screen shows the fair fare for the road distance and the usual bid range (from the same fare engine the server uses). The offer is pre-filled with the fair fare and adjusted with $\pm$50 buttons or by typing; a hint appears when it is below or above the usual range. An as-soon-as-possible request stays open for 30 minutes to 24 hours; a scheduled one until just after its time.\\
+Rider: bids & Each open request lists the driver bids that arrived, cheapest first, with the driver's vehicle, plate and the difference to the offer. \emph{Accept} confirms the booking; \emph{Reject} keeps the original offer open for other drivers.\\
+Rider: trips & Active bookings show the driver, vehicle, agreed fare, status and the pickup time. Once the ride moves the driver's car appears on the map in real time. Completed trips show the final fare and why: agreed price, any overshoot extra, and the share of the vehicle (Section~\ref{sec:settlement}). A booking can be cancelled until pickup.\\
+Driver: vehicle & First visit: register the vehicle class, plate, model and seats. Nothing else is shown until this is done, because the pool is filtered by vehicle class.\\
+Driver: pool & The Passenger Pool with three filters: open pool, one of the driver's corridors, or pickups within 10 to 100 km of a searched place. Each card shows the route, distance, seats, the pickup time, the offer and how far it is from the fair fare. The pool can be sorted by newest or soonest pickup and limited to pickups within 2 hours up to 7 days. \emph{Accept} agrees to the offer at once; \emph{Counter} sends another price (pre-filled with the fair fare) and a pending counter can be withdrawn. Selecting a card highlights it on the map. New requests appear without reloading.\\
+Driver: corridors & Saved routes with a name, origin, destination, optional places on the way (found by search) (so the corridor follows the real highway) and the pickup distance accepted (10 to 40 km).\\
+Driver: ride panel & One panel per ride (the running one first, then \emph{Upcoming} rides with their date). A scheduled ride cannot be started more than 3 hours early and shows when it can. Each panel shows seats booked, kilometres driven, and each passenger with \emph{Picked up}, \emph{No-show} and \emph{Drop off} buttons. The drop-off shows the final fare. \emph{Start ride} and \emph{Finish ride} control the ride; a passenger who joins while the car is already moving is marked.\\
+Driver: GPS & \emph{Share my GPS} sends the browser's position every 8 seconds while on. \emph{Drive to the next stop} is a demo that moves the car in a straight line to the next pickup or drop-off so that the whole flow, including the shared-ride fare, can be tried without leaving the desk.\\
+\bottomrule
+\end{longtable}
+
+\textbf{Trying it with two accounts.} Open two browser windows (or one normal and one private window). Sign up one rider and one driver (or use the demo passenger \code{p@gmail.com} and the demo driver \code{d@gmail.com}). The driver registers a vehicle in the Trips page. The rider posts a request; it appears in the driver's pool immediately. The driver sends a counter; the rider accepts it. The driver uses \emph{Drive to pickup}, \emph{Picked up}, \emph{Drive to drop-off} and \emph{Drop off}, and both sides see the result. Adding a second rider who joins the same ride shows the fare split.
+
+\textbf{How it is built.} Each side keeps its lists with the REST API and listens to the WebSocket (Section~\ref{sec:bidding}); every event refreshes the affected list and drives a toast, and driver locations update the map without a reload. The Trips code is loaded only when the page is opened, because the map library is large. In production the nginx configuration proxies \path{/ws} with the WebSocket upgrade headers.
+
+
+\subsection{Colour palette}
+
+The palette is a dull green derived from the logo: the black of the logo becomes \emph{moss 950}, the white becomes \emph{moss 50} and the blue border becomes \emph{moss 600}. A recoloured copy of the logo (\code{hiways-logo-green.png}) is used on the site; the original image is kept next to it in \code{frontend/public/figure/}.
+
+\begin{longtable}{@{}p{0.20\textwidth}p{0.16\textwidth}p{0.50\textwidth}@{}}
+\toprule
+\textbf{Token} & \textbf{Hex} & \textbf{Use}\\
+\midrule
+\endhead
+\colorbox{moss50}{\strut\ \ \ \ } moss-50 & \#F3F6F1 & Page background, logo white.\\
+\colorbox{moss100}{\strut\ \ \ \ } moss-100 & \#E5ECE1 & Cards, map land, soft fills.\\
+\colorbox{moss200}{\strut\ \ \ \ } moss-200 & \#CBD9C5 & Borders.\\
+\colorbox{moss400}{\strut\ \ \ \ } moss-400 & \#86A181 & Map outline, roads.\\
+\colorbox{moss600}{\strut\ \ \ \ } moss-600 & \#536D51 & Logo border, accents, links.\\
+\colorbox{moss700}{\strut\ \ \ \ } moss-700 & \#425742 & Hover states, driven route.\\
+\colorbox{moss900}{\strut\ \ \ \ } moss-900 & \#243125 & Primary buttons, footer.\\
+\colorbox{moss950}{\strut\ \ \ \ } moss-950 & \#141D16 & Text, logo black.\\
+\colorbox{sand500}{\strut\ \ \ \ } sand-500 & \#B8A15A & Muted gold for bids and highlights.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Hero wordmark animation}
+
+The hero shows the name as the page's main heading, set in Bricolage Grotesque in the dull green of the palette. The final \emph{S} is drawn like a road in dark grey; it never moves, it is as tall as the \emph{H} and its stroke is as thick as the first bar of the \emph{H}. Every 34 seconds the upper end of the S grows a road, drawn like a road interchange: it leaves the S upward, makes a full round loop above the S and crosses itself, then runs straight to the left above the word and comes down onto the top of the first bar of the \emph{H}, flush with it (the road is drawn behind the letters and runs a few pixels under the bar, so that no hairline shows and the bar keeps its full height, and it overlaps the S). At the crossing the straight run is a bridge: it has lighter edges and a soft shadow, and the dashes of the road below disappear underneath it. Location pins mark the foot of the H and the tail of the S, and four smaller pins mark points on the road: near the H, further along the straight run, on top of the loop and in the middle of the S. A small car starts at the foot of the H, drives up the bar, along the road and into the S, stops for two seconds at each of the four points and ends at the pin on the tail of the S. On the way it crosses the bridge twice: first on top of it, then, after the loop, underneath it (the car is drawn in two layers and changes layer during its stop on top of the loop). Then the road withdraws into the S and the loop repeats. The component draws the H on a canvas to measure its height and bar thickness, so the road lands on the letter. The word is always laid out at one fixed font size and the whole wordmark is then scaled down to the size of the screen with a CSS transform; this keeps the road, the S and the H exactly in proportion at every size (at small font sizes the browser places text a pixel or two differently, which had shown as a step between the road and the H); the car follows the same curve (\code{offset-path}) and its stops are set with the Web Animations API. The effect is switched off for visitors who prefer reduced motion. It appears only in the hero, not in the logo and not in the map animation.
+
+Both hero animations can be exported as one standalone page, \path{docs/figures/hiways-hero-animation.html}, which opens by double-click (\code{node scripts/export-animation.mjs} in the \code{frontend} folder rebuilds it).
+
+\subsection{Bangladesh ride animation}
+
+A looping story plays on a decorative map of Bangladesh (not clickable) and lasts 150 seconds. It is only a visual: the amounts shown are illustrative and are not produced by the fare engine. The story is simulated once when the page loads and then played back, so the loop is exact. The animation is loaded lazily after the page itself, because the map data is large.
+
+\paragraph{Map.} The eight divisions and 64 districts are drawn as separate shapes (divisions in four tones, district borders as thin lines), with the Padma, Jamuna, Meghna, Surma, Karnaphuli and Teesta rivers, the rail network and four bridges (Padma, Jamuna, Meghna, Hardinge). The roads are drawn from the same small road network that the vehicles drive on (60 towns, 53 roads and 11 short spurs to villages). The map file \path{src/data/bangladeshGeo.js} is generated by \path{scripts/build_map_data.py} from geoBoundaries (CC BY 3.0 IGO) and Natural Earth (public domain); it is committed, so building the site needs neither Python nor internet. The credit is shown under the map.
+
+\paragraph{Vehicles.} Fifteen vehicles of six kinds, as drawn from above: 4 sedans (4 seats), 3 microbuses (10), 3 Toyota Noah (8), 2 HiAce (11), 2 Prado (7) and 1 Coaster tourist minibus (26). Noah and HiAce are priced as microbuses on the rate card. Eight start in Dhaka, two in Chattogram, two in Sylhet, and one each in Rajshahi, Cumilla and Narsingdi. A rider asks for a rate-card class and only vehicles of that class can take the rider.
+
+\paragraph{Who accepts whom.} A vehicle accepts a request when the \emph{wasted kilometres} stay within its limit: the extra distance that does not earn a fare. A rider who stands on the vehicle's road costs nothing extra and is accepted; a rider a little off the road is shown but declined (the label shows how far off and the limit, 14 km for working vehicles). Vehicles that are heading home empty accept a bigger detour (up to 55 km) because they need the fare. A rider who wants to go further than the first rider is accepted, the first rider gets off at their stop, and new riders on the route are added. Seats are never exceeded.
+
+\paragraph{Stories.} The Prado drives Dhaka to Cox's Bazar, stays there, and takes a new rider to Bandarban. Four vehicles show the ``goes further'' case, three more show it later in the loop; five vehicles head home (three to Dhaka) and accept riders on the way; a Narsingdi bus takes riders to Mymensingh; a Noah from Chattogram and a HiAce tour bus from Dhaka drive the Sajek road; and the routes Rangpur--Panchagarh, Khulna--Mongla, Jashore--Benapole, Barishal--Kuakata and Chattogram--Rangamati are driven in turn. When a vehicle has finished its trips it looks for a new rider again.
+
+\paragraph{Checking it.} \code{node scripts/check-simulation.mjs} (from the \code{frontend} folder) runs the simulation without a browser and checks the rules: every scripted rider is accepted or declined as intended, no vehicle exceeds its seats, every accepted rider is picked up and dropped, every vehicle is busy more than half of the time, and the stories above happen. Add \code{?animt=47} to the home page address to freeze the animation at that second.
+
+% ====================== 10 LOCAL ======================
+\section{Running the project on a local computer}
+\label{sec:local}
+
+These steps work on macOS, Linux and Windows with Visual Studio Code. Open the folder \path{Website/hiways_trip} in VS Code and use two integrated terminals (Terminal $\rightarrow$ New Terminal).
+
+\subsection{Prerequisites}
+
+\begin{itemize}
+  \item Python 3.11 or newer (check with \code{python3 --version}).
+  \item Node.js 20 or newer (check with \code{node --version}).
+  \item PostgreSQL 16 or newer with PostGIS, or no database at all if you use the SQLite option below.
+  \item Git.
+\end{itemize}
+
+Recommended VS Code extensions: Python, ESLint, Tailwind CSS IntelliSense.
+
+\subsection{Step 1: Database}
+
+\textbf{macOS (Homebrew).}
+\begin{lstlisting}[language=bash]
+brew install postgresql@17 postgis
+brew services start postgresql@17
+export PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH"
+createdb hiways
+psql -d hiways -c "CREATE EXTENSION IF NOT EXISTS postgis;"
+\end{lstlisting}
+
+\textbf{Ubuntu or Debian.}
+\begin{lstlisting}[language=bash]
+sudo apt install postgresql postgis
+sudo -u postgres createuser --pwprompt hiways
+sudo -u postgres createdb -O hiways hiways
+sudo -u postgres psql -d hiways -c "CREATE EXTENSION IF NOT EXISTS postgis;"
+\end{lstlisting}
+
+\textbf{Windows.} Install PostgreSQL from \url{https://www.postgresql.org}, add the PostGIS bundle from Stack Builder, then create a database called \code{hiways} in pgAdmin.
+
+\textbf{Without PostgreSQL.} In \code{backend/.env} set \path{DATABASE_URL=sqlite+aiosqlite:///./hiways_dev.db} and skip this step. The site works the same; PostGIS features are not needed in this release.
+
+\subsection{Step 2: Backend (terminal 1)}
+
+\begin{lstlisting}[language=bash]
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env             # Windows: copy .env.example .env
+# edit .env and set DATABASE_URL to your user, password and database
+uvicorn app.main:app --reload --port 8001
+\end{lstlisting}
+
+The API runs at \url{http://localhost:8001} with documentation at \url{http://localhost:8001/docs}. On start-up the tables are created, PostGIS is enabled and the starter accounts are added. A typical PostgreSQL value is:
+\begin{lstlisting}
+DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@localhost:5432/hiways
+\end{lstlisting}
+
+\subsection{Step 3: Frontend (terminal 2)}
+
+\begin{lstlisting}[language=bash]
+cd frontend
+npm install
+npm run dev
+\end{lstlisting}
+
+Open \url{http://localhost:5173}. The Vite dev server proxies all \code{/api} requests to port 8001, so no CORS setup is needed.
+
+\subsection{Tests and production build}
+
+\begin{lstlisting}[language=bash]
+cd backend && source .venv/bin/activate && pytest
+pytest tests/test_fare.py            # only the fare engine tests
+cd ../frontend && npm run build      # output in frontend/dist
+\end{lstlisting}
+
+The backend tests use a temporary SQLite database and never touch your PostgreSQL data.
+
+\subsection{Troubleshooting}
+
+\begin{longtable}{@{}p{0.34\textwidth}p{0.58\textwidth}@{}}
+\toprule
+\textbf{Problem} & \textbf{Fix}\\
+\midrule
+\endhead
+\code{address already in use} on port 8001 & Another program uses the port. Start uvicorn with another port, for example \code{--port 8002}, and start Vite with \code{VITE\_PROXY\_TARGET=http://localhost:8002 npm run dev}.\\
+\code{role "x" does not exist} or password error & \code{DATABASE\_URL} has the wrong user or password. Check with \code{psql}.\\
+\code{extension "postgis" is not available} & PostGIS is not installed for your PostgreSQL version. Install it, or use the SQLite option.\\
+Login button stays on \emph{Signing in} & The backend is not running or the proxy points to the wrong port.\\
+\code{No space left on device} & Free disk space; Homebrew, Docker images and \code{node\_modules} are large. \code{brew cleanup} and \code{docker system prune} help.\\
+\bottomrule
+\end{longtable}
+
+% ====================== 11 DEPLOY ======================
+\section{Deploying on a VPS from GitHub}
+
+This guide uses an Ubuntu 22.04 or 24.04 server with a public IP address and Docker. The stack has three containers: PostgreSQL with PostGIS (\code{db}), the FastAPI backend (\code{backend}) and nginx serving the React build and proxying \code{/api} (\code{web}).
+
+\subsection{Step 1: Publish the code to GitHub (on your computer)}
+
+Create an empty repository on GitHub (private is recommended), then from the project root:
+
+\begin{lstlisting}[language=bash]
+cd "HiWayS Project"
+git remote add origin https://github.com/YOUR-USER/YOUR-REPO.git
+git push -u origin main
+\end{lstlisting}
+
+Files with secrets (\code{.env}) are excluded by \code{.gitignore} and are never pushed.
+
+\subsection{Step 2: Prepare the server}
+
+\begin{lstlisting}[language=bash]
+ssh root@YOUR_SERVER_IP
+apt update && apt upgrade -y
+adduser deploy && usermod -aG sudo deploy
+curl -fsSL https://get.docker.com | sh
+usermod -aG docker deploy
+ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw enable
+\end{lstlisting}
+
+Log in again as \code{deploy}. For a private repository, create a deploy key or a personal access token on GitHub and use it for \code{git clone}.
+
+\subsection{Step 3: Get the code and configure}
+
+\begin{lstlisting}[language=bash]
+git clone https://github.com/YOUR-USER/YOUR-REPO.git hiways
+cd hiways/Website/hiways_trip
+cp .env.example .env
+nano .env
+\end{lstlisting}
+
+Set in \code{.env}:
+
+\begin{longtable}{@{}p{0.30\textwidth}p{0.62\textwidth}@{}}
+\toprule
+\textbf{Variable} & \textbf{Value}\\
+\midrule
+\endhead
+\code{POSTGRES\_PASSWORD} & A long random password.\\
+\code{SECRET\_KEY} & Output of \code{openssl rand -hex 32}.\\
+\code{CORS\_ORIGINS} & \code{https://your-domain.com} (comma-separate several origins).\\
+\code{HTTP\_PORT} & \code{80} if nginx in the container is public, or \code{8080} when HTTPS is added in front.\\
+\code{SEED\_DEMO\_ACCOUNTS} & \code{true} for the first start, \code{false} after changing the starter passwords.\\
+\code{POSTGIS\_IMAGE} & Optional. Leave unset on a normal (amd64) VPS. On an ARM computer use \path{imresamu/postgis:16-3.4}.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Step 4: Start}
+
+\begin{lstlisting}[language=bash]
+docker compose up -d --build
+docker compose ps
+docker compose logs -f backend
+\end{lstlisting}
+
+Open \code{http://YOUR\_SERVER\_IP:HTTP\_PORT}. Log in as an admin, open \emph{Dashboard $\rightarrow$ Change password} and replace every starter password immediately.
+
+\subsection{Step 5: Domain and HTTPS}
+
+Point an \code{A} record of your domain to the server IP. The simplest way to get HTTPS is Caddy on the host, which obtains and renews certificates automatically. Set \code{HTTP\_PORT=8080} in \code{.env}, run \code{docker compose up -d}, then:
+
+\begin{lstlisting}[language=bash]
+sudo apt install -y caddy
+sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'
+your-domain.com {
+    reverse_proxy localhost:8080
+}
+EOF
+sudo systemctl reload caddy
+\end{lstlisting}
+
+Also set \code{CORS\_ORIGINS} to \path{https://your-domain.com} and restart the backend with \code{docker compose up -d}. Nginx with Certbot works equally well if you prefer it.
+
+\subsection{Updating, backups and logs}
+
+\begin{lstlisting}[language=bash]
+cd ~/hiways && git pull
+cd Website/hiways_trip && docker compose up -d --build
+
+# database backup and restore
+docker compose exec -T db pg_dump -U hiways hiways > backup_$(date +%F).sql
+docker compose exec -T db psql -U hiways hiways < backup_2026-01-01.sql
+
+# logs and restart
+docker compose logs --tail 100 backend
+docker compose restart backend
+\end{lstlisting}
+
+Database upgrades (Section~\ref{sec:upgrade}) run automatically when the backend starts, so take a backup before updating.
+
+The database lives in the Docker volume \code{pgdata}, so it survives rebuilds. Do not run \code{docker compose down -v} unless you intend to erase all data.
+
+\subsection{Alternative: without Docker}
+
+\begin{enumerate}
+  \item Install \code{postgresql}, \code{postgis}, \code{python3-venv}, \code{nodejs}, \code{nginx}.
+  \item Create the database and enable PostGIS as in Section~\ref{sec:local}.
+  \item In \code{backend}, create the virtual environment, install requirements and create \code{.env}.
+  \item Run the backend as a service with \code{systemd}: the line \path{ExecStart=/path/backend/.venv/bin/uvicorn} followed by \code{app.main:app --host 127.0.0.1 --port 8001}.
+  \item In \code{frontend}, run \code{npm ci \&\& npm run build} and copy \code{dist/} to \path{/var/www/hiways}.
+  \item Configure nginx to serve \code{/var/www/hiways} with \code{try\_files \$uri /index.html} and to proxy \code{/api/} to \code{127.0.0.1:8001}.
+\end{enumerate}
+
+\subsection{Security checklist}
+
+\begin{itemize}
+  \item Replace all starter passwords; then set \code{SEED\_DEMO\_ACCOUNTS=false}.
+  \item Use a unique \code{SECRET\_KEY} and database password; never commit \code{.env}.
+  \item Do not publish the database port; the compose file keeps it inside the Docker network.
+  \item Serve the site over HTTPS only.
+  \item Keep the server updated and back up the database regularly.
+\end{itemize}
+
+% ====================== 12 TESTING ======================
+\section{Testing}
+
+The backend ships with automated tests (\code{pytest}).
+
+\begin{longtable}{@{}p{0.28\textwidth}p{0.64\textwidth}@{}}
+\toprule
+\textbf{Test file} & \textbf{What is verified}\\
+\midrule
+\endhead
+\code{tests/test\_fare.py} & Rates stay inside the rate card and fall with distance; the fare always covers driver cost for every category and several distances; time is charged only for delay; minimum fare; invalid input; shared-ride split (a passenger who left stops paying, totals add up); overshoot charge.\\
+\code{tests/test\_scheduling.py} & The time rules; pickup-time validation (too soon, too far, past, zone-less time read as Bangladesh time) and expiry; pool sorting and the within-hours filter; separate rides for different times and sharing within the window; start rules (too early, one at a time); moving rides taking as-soon-as-possible and almost-due pickups; seats at one time only; reminders (once, both sides, not for cancelled or distant bookings); the schema upgrade on an old-style and a current database.\\
+\code{tests/test\_ratings.py} & Rating rules: both sides once, not before the drop-off or after a cancellation, strangers get 404, bad stars and comments refused and comments cleaned, the 14-day period, five simultaneous requests give one rating, the pending list, averages per side and the star spread, comments seen only by the person rated, ratings in the pool, bids, bookings and rides, the live event without the comment, hiding and showing (excluded from averages), permission checks, the database constraints, and the permission upgrade on an old database.\\
+\code{tests/test\_places.py} & Place search with a mocked geocoder: result cleaning and merging, caching, login and length rules, 503 on failure (and failures not cached), reverse lookup with the country and open water, per-user limits, the polite upstream request (User-Agent, country, optional email), spacing between calls and the queue limit.\\
+\code{tests/test\_settlement.py} & Haversine and corridor geometry (direction, width, waypoints on a bending highway); share ratio for solo, equal, joiner and leaver, and seat-weighted cases; final fare with agreed price, share and overshoot.\\
+\code{tests/test\_bidding.py} & Request validation and price band; roles; pool by category, corridor and radius; counter, reject, accept; one winner per request; joining an ongoing ride and seat limits; the full shared ride with split fares; overshoot; cancellations; events reaching the right users (sockets must accept real JSON); permissions.\\
+\code{tests/test\_api.py} & Seeded logins and bcrypt hashes; wrong password; registration, roles and duplicates; role switching; admin-only access; limited admin permissions; lock-out protection; deactivated users; contact messages; public fare endpoints.\\
+\bottomrule
+\end{longtable}
+
+\section{Git conventions}
+
+\begin{lstlisting}[language=bash]
+git config user.name "mutablesea"
+git config user.email "themutablesea113@gmail.com"
+\end{lstlisting}
+
+\begin{itemize}
+  \item The repository identity is set locally with the two commands shown below.
+  \item Commit messages are plain English sentences, for example ``Add admin dashboard layout''.
+  \item No co-author or tool attribution lines are added to commits.
+  \item A single root \code{.gitignore} covers the website (React, Vite, Python), the Flutter app, and the files of VS Code, JetBrains, Antigravity, macOS, Linux and Windows.
+\end{itemize}
+
+% ====================== 13 ROADMAP ======================
+\section{Roadmap}
+
+\begin{longtable}{@{}p{0.05\textwidth}p{0.25\textwidth}p{0.60\textwidth}@{}}
+\toprule
+\textbf{\#} & \textbf{Item} & \textbf{Description}\\
+\midrule
+\endhead
+1 & Recurring trips & Repeat a request weekly (for example every Friday), edit a booked pickup time, and a driver availability calendar.\\
+2 & PostGIS matching & Move corridor and radius filtering into PostGIS geometry columns with spatial indexes for national scale.\\
+3 & Scalable real-time & Share WebSocket events across several workers (Redis or PostgreSQL notifications); live map for passengers.\\
+4 & Routing and ETA & Use a routing service for road distance, pickup time estimates and automatic overshoot detection.\\
+5 & Driver verification & Make the driving licence mandatory for drivers, with document upload and admin review.\\
+6 & OTP login & Firebase phone OTP, or a custom OTP over an SMS gateway.\\
+7 & Payments & Fare settlement and driver payouts.\\
+8 & Mobile apps & Flutter rider and driver apps using the same API.\\
+9 & Fare calibration & Tune the constants of Section~\ref{sec:fare} using accepted bids and trip data.\\
+\bottomrule
+\end{longtable}
+
+\end{document}

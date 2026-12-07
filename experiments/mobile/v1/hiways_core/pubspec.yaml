@@ -1,0 +1,30 @@
+name: hiways_core
+description: "Shared core SDK for HiWayS Rider and Driver mobile apps (Security, Auth, API, WebSocket, Map, Offline Queue, i18n, Theme)."
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.12.2
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  web_socket_channel: ^3.0.1
+  flutter_secure_storage: ^9.2.2
+  local_auth: ^2.3.0
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  geolocator: ^13.0.1
+  url_launcher: ^6.3.1
+  path_provider: ^2.1.4
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

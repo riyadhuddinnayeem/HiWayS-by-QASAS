@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import ChatDrawer from '../../components/ChatDrawer'
 import RouteMap, { formatDuration } from '../../components/RouteMap'
 import SosModal from '../../components/SosModal'
+import TripJourneyBanner from '../../components/TripJourneyBanner'
 import { GivenRating, RatingBadge } from '../../components/Stars'
 import { Alert, Badge, Button, Card, Input, Spinner, StatusBadge, money } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -74,6 +75,7 @@ export default function DriverActiveRide() {
   const [simPos, setSimPos] = useState(null)
   const [simOdo, setSimOdo] = useState(null)
   const [simProgress, setSimProgress] = useState(0)
+  const [arrivalNotice, setArrivalNotice] = useState('')
   const [queuedCount, setQueuedCount] = useState(0)
   const [pinBooking, setPinBooking] = useState(null)
   const [chatTarget, setChatTarget] = useState(null)
@@ -293,7 +295,9 @@ export default function DriverActiveRide() {
         if (i < waypoints.length - 1) await sleep(350)
       }
       if (!stopSimRef.current) {
-        toast(`Arrived at ${nextStop.label}!`, 'ok')
+        const msg = `Arrived at ${nextStop.label}!`
+        setArrivalNotice(msg)
+        toast(msg, 'ok')
       }
       refresh()
     } catch (e) {
@@ -370,13 +374,28 @@ export default function DriverActiveRide() {
         </div>
       )}
 
+      <TripJourneyBanner
+        stage={
+          finished.length > 0 && waiting.length === 0 && aboard.length === 0
+            ? 'arrived'
+            : aboard.length > 0
+              ? 'onboard'
+              : ride.status === 'in_progress'
+                ? 'enroute'
+                : 'booked'
+        }
+        progressPct={driving ? Math.max(10, simProgress) : null}
+        subtitle={`${simOdo ?? ride.odometer_km ?? 0} km driven · ${aboard.length} onboard · ${waiting.length} waiting`}
+        arrivalBanner={arrivalNotice}
+      />
+
       <RouteMap
         markers={markers}
         lines={lines}
         routes={altRoutes}
         selectedRouteIndex={selectedRouteIdx}
         onSelectRoute={switchDriverRoute}
-        height={360}
+        height={380}
       />
 
       {altRoutes.length > 1 && (
@@ -439,7 +458,7 @@ export default function DriverActiveRide() {
             {nextStop ? `Simulate driving toward ${nextStop.label}.` : 'All active stops completed.'}
           </p>
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <Button variant="outline" className="px-4 py-1.5 text-xs" disabled={!nextStop || driving} onClick={demoDrive}>
+            <Button variant="outline" className="px-4 py-1.5 text-xs" disabled={!nextStop || driving} onClick={() => { setArrivalNotice(''); demoDrive() }}>
               {driving ? `Driving along route... ${simProgress}%` : 'Demo Drive to Next Stop'}
             </Button>
             {driving && (
@@ -448,6 +467,14 @@ export default function DriverActiveRide() {
               </Button>
             )}
           </div>
+          {driving && (
+            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-moss-100">
+              <div
+                className="h-full rounded-full bg-moss-800 transition-all duration-300 ease-out"
+                style={{ width: `${simProgress}%` }}
+              />
+            </div>
+          )}
         </div>
       </Card>
 

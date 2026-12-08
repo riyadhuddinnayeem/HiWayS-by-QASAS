@@ -1,6 +1,55 @@
-import { useEffect } from 'react'
-import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
+import { useEffect, useRef } from 'react'
+import L from 'leaflet'
+import { CircleMarker, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
+
+function calcBearing(a, b) {
+  if (!a || !b) return 0
+  const toRad = (d) => (d * Math.PI) / 180
+  const dLng = toRad(b[1] - a[1])
+  const lat1 = toRad(a[0])
+  const lat2 = toRad(b[0])
+  const y = Math.sin(dLng) * Math.cos(lat2)
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng)
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360
+}
+
+function carDivIcon(deg = 0) {
+  return L.divIcon({
+    className: 'hiways-car-icon',
+    iconSize: [42, 42],
+    iconAnchor: [21, 21],
+    html: `<div class="hiways-car-wrap">
+      <span class="hiways-car-pulse"></span>
+      <svg class="hiways-car-svg" style="transform:rotate(${Math.round(deg)}deg)" width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect x="8" y="3" width="16" height="26" rx="6" fill="#141d16" stroke="#ffffff" stroke-width="2"/>
+        <rect x="10.5" y="8" width="11" height="5.5" rx="2" fill="#d9c993"/>
+        <rect x="10.5" y="19" width="11" height="4" rx="1.5" fill="#86a181"/>
+        <circle cx="11" cy="5.5" r="1.4" fill="#f1ead6"/>
+        <circle cx="21" cy="5.5" r="1.4" fill="#f1ead6"/>
+      </svg>
+    </div>`,
+  })
+}
+
+const PICKUP_ICON = L.divIcon({
+  className: 'hiways-pin-icon',
+  iconSize: [30, 30],
+  iconAnchor: [15, 15],
+  html: `<div class="hiways-pin-wrap">
+    <span class="hiways-pin-ring"></span>
+    <span style="position:relative;z-index:2;width:16px;height:16px;border-radius:9999px;background:#243125;border:3px solid #ffffff;box-shadow:0 2px 6px rgba(20,29,22,0.35);"></span>
+  </div>`,
+})
+
+const DROPOFF_ICON = L.divIcon({
+  className: 'hiways-pin-icon',
+  iconSize: [30, 30],
+  iconAnchor: [15, 15],
+  html: `<div class="hiways-pin-wrap">
+    <span style="position:relative;z-index:2;width:16px;height:16px;border-radius:5px;transform:rotate(45deg);background:#b0634f;border:2.5px solid #ffffff;box-shadow:0 2px 6px rgba(20,29,22,0.35);"></span>
+  </div>`,
+})
 
 const BD_CENTER = [23.7, 90.4]
 // Strict Bangladesh bounding box covering all 64 districts
@@ -76,6 +125,17 @@ export default function RouteMap({
   fit = true,
   className = '',
 }) {
+  const prevCarPos = useRef(null)
+  const carBearing = useRef(0)
+  const carMarker = markers.find((m) => m.kind === 'car')
+  if (carMarker?.pos) {
+    const prev = prevCarPos.current
+    if (prev && (Math.abs(prev[0] - carMarker.pos[0]) > 0.0001 || Math.abs(prev[1] - carMarker.pos[1]) > 0.0001)) {
+      carBearing.current = calcBearing(prev, carMarker.pos)
+    }
+    prevCarPos.current = carMarker.pos
+  }
+
   const routePoints = routes.flatMap((r) => (Array.isArray(r.polyline) ? r.polyline : []))
   const points = fit
     ? [...markers.map((m) => m.pos), ...lines.flatMap((l) => l.positions), ...routePoints]
@@ -188,25 +248,49 @@ export default function RouteMap({
           )
         })}
 
-        {markers.map((m) => (
-          <CircleMarker
-            key={m.id}
-            center={m.pos}
-            radius={m.kind === 'car' ? 9 : m.active ? 9 : 7}
-            pathOptions={{
-              color: '#ffffff',
-              weight: 2,
-              fillColor: COLORS[m.kind] || COLORS.other,
-              fillOpacity: 1,
-            }}
-          >
-            {m.label && (
-              <Tooltip direction="top" offset={[0, -6]}>
-                {m.label}
-              </Tooltip>
-            )}
-          </CircleMarker>
-        ))}
+        {markers.map((m) => {
+          if (m.kind === 'car') {
+            return (
+              <Marker key={m.id} position={m.pos} icon={carDivIcon(carBearing.current)} zIndexOffset={1000}>
+                {m.label && (
+                  <Tooltip direction="top" offset={[0, -16]}>
+                    {m.label}
+                  </Tooltip>
+                )}
+              </Marker>
+            )
+          }
+          if (m.kind === 'pickup' || m.kind === 'dropoff') {
+            return (
+              <Marker key={m.id} position={m.pos} icon={m.kind === 'pickup' ? PICKUP_ICON : DROPOFF_ICON} zIndexOffset={500}>
+                {m.label && (
+                  <Tooltip direction="top" offset={[0, -12]}>
+                    {m.label}
+                  </Tooltip>
+                )}
+              </Marker>
+            )
+          }
+          return (
+            <CircleMarker
+              key={m.id}
+              center={m.pos}
+              radius={m.active ? 9 : 7}
+              pathOptions={{
+                color: '#ffffff',
+                weight: 2,
+                fillColor: COLORS[m.kind] || COLORS.other,
+                fillOpacity: 1,
+              }}
+            >
+              {m.label && (
+                <Tooltip direction="top" offset={[0, -6]}>
+                  {m.label}
+                </Tooltip>
+              )}
+            </CircleMarker>
+          )
+        })}
       </MapContainer>
     </div>
   )

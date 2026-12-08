@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import ChatDrawer from '../../components/ChatDrawer'
 import RouteMap from '../../components/RouteMap'
 import SosModal from '../../components/SosModal'
+import TripJourneyBanner from '../../components/TripJourneyBanner'
 import { RatingBadge } from '../../components/Stars'
 import { Alert, Badge, Button, Card, Spinner, StatusBadge, money } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -178,9 +179,46 @@ export default function RiderActive() {
 
       {(reqLoading || bookLoading) && !requests && !bookings && <Spinner />}
 
+      {/* Live Highway Progress Stepper & Arrival Banner */}
+      {primary && (() => {
+        const distKm = liveLoc && primary.status === 'confirmed' ? haversineKm(liveLoc, primary.pickup) : null
+        const dropDistKm = liveLoc && primary.status === 'onboard' ? haversineKm(liveLoc, primary.dropoff) : null
+        const arrivedPickup = distKm !== null && distKm <= 1.2
+        const arrivedDrop = dropDistKm !== null && dropDistKm <= 1.5
+        const stage = arrivedDrop
+          ? 'arrived'
+          : primary.status === 'onboard'
+            ? 'onboard'
+            : primary.ride?.status === 'in_progress' || liveLoc
+              ? 'enroute'
+              : 'booked'
+        const subtitle =
+          primary.status === 'onboard'
+            ? dropDistKm !== null
+              ? `~${Math.max(1, Math.round(dropDistKm))} km to drop-off`
+              : 'On highway toward drop-off'
+            : distKm !== null
+              ? arrivedPickup
+                ? 'Driver is at your pickup point'
+                : `Driver ~${Math.round(distKm)} km away`
+              : 'Waiting for driver departure'
+        const arrivalBanner = arrivedPickup
+          ? `${primary.driver?.first_name || 'Your driver'} has arrived at your pickup spot! Share Pickup PIN ${primary.pickup_pin || ''} to board.`
+          : arrivedDrop
+            ? 'Approaching your drop-off destination — prepare to alight!'
+            : ''
+        return (
+          <TripJourneyBanner
+            stage={stage}
+            subtitle={subtitle}
+            arrivalBanner={arrivalBanner}
+          />
+        )
+      })()}
+
       {/* Live Map when there is an active booking */}
       {primary && (
-        <RouteMap markers={markers} lines={lines} height={320} />
+        <RouteMap markers={markers} lines={lines} height={340} />
       )}
 
       {/* Active Confirmed / Onboard Bookings */}
@@ -224,9 +262,17 @@ export default function RiderActive() {
                   <p className="text-xs font-bold uppercase tracking-wider text-moss-300">4-Digit Pickup PIN</p>
                   <p className="text-xs text-moss-200">Share this PIN with your driver only when you board the vehicle.</p>
                 </div>
-                <span className="rounded-xl bg-white/10 px-4 py-1.5 font-mono text-2xl font-extrabold tracking-[0.3em] text-sand-300 tabular-nums">
-                  {b.pickup_pin}
-                </span>
+                <button
+                  type="button"
+                  title="Tap to copy Pickup PIN"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(String(b.pickup_pin)).catch(() => {})
+                    toast('Pickup PIN copied!', 'ok')
+                  }}
+                  className="rounded-xl bg-white/10 px-4 py-1.5 font-mono text-2xl font-extrabold tracking-[0.3em] text-sand-300 tabular-nums transition-colors hover:bg-white/20 active:scale-95"
+                >
+                  <span className="font-mono">{b.pickup_pin}</span>
+                </button>
               </div>
             )}
 

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 
-const base = 'inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50'
+const base = 'inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-all duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100'
 const variants = {
   primary: 'bg-moss-900 text-white hover:bg-moss-700',
   secondary: 'bg-moss-100 text-moss-900 hover:bg-moss-200',
@@ -37,7 +37,7 @@ export function Select({ className = '', ...props }) {
 }
 
 export function Card({ className = '', children }) {
-  return <div className={`card-shadow rounded-2xl border border-moss-100 bg-white ${className}`}>{children}</div>
+  return <div className={`card-shadow rounded-2xl border border-moss-100 bg-white transition-colors duration-150 ${className}`}>{children}</div>
 }
 
 export function Alert({ kind = 'error', children }) {

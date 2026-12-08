@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:hiways_core/hiways_core.dart';
+import 'package:latlong2/latlong.dart';
 
 class DriverActiveRideScreen extends StatefulWidget {
   const DriverActiveRideScreen({
@@ -26,6 +27,9 @@ class DriverActiveRideScreen extends StatefulWidget {
 
 class _DriverActiveRideScreenState extends State<DriverActiveRideScreen> {
   List<Map<String, dynamic>> _rides = [];
+  final Map<int, List<RouteOption>> _routesByRide = {};
+  final Map<int, int> _selectedRouteByRide = {};
+  bool _switchingRoute = false;
   bool _loading = true;
   bool _gpsOn = false;
   StreamSubscription<Position>? _gpsSub;
@@ -50,13 +54,78 @@ class _DriverActiveRideScreenState extends State<DriverActiveRideScreen> {
     try {
       final res = await widget.api.get('/api/rides');
       if (mounted) {
+        final list = (res is List ? res : []).whereType<Map<String, dynamic>>().toList();
         setState(() {
-          _rides = (res is List ? res : []).whereType<Map<String, dynamic>>().toList();
+          _rides = list;
           _loading = false;
         });
+        for (final ride in list) {
+          final rid = (ride['id'] as num).toInt();
+          if (_routesByRide.containsKey(rid)) continue;
+          final bookings = (ride['bookings'] is List ? ride['bookings'] as List : [])
+              .whereType<Map<String, dynamic>>()
+              .toList();
+          if (bookings.isEmpty) continue;
+          final first = bookings.first;
+          final p = first['pickup'] as Map<String, dynamic>?;
+          final d = first['dropoff'] as Map<String, dynamic>?;
+          if (p == null || d == null) continue;
+          try {
+            final preview = await widget.api.post(
+              '/api/routes/preview',
+              body: {
+                'pickup': {'lat': p['lat'], 'lng': p['lng']},
+                'dropoff': {'lat': d['lat'], 'lng': d['lng']},
+                'alternatives': 3,
+              },
+            );
+            if (mounted && preview is Map<String, dynamic> && preview['routes'] is List) {
+              setState(() {
+                _routesByRide[rid] = (preview['routes'] as List)
+                    .whereType<Map<String, dynamic>>()
+                    .map(RouteOption.fromJson)
+                    .toList();
+                _selectedRouteByRide[rid] ??= 0;
+              });
+            }
+          } catch (_) {}
+        }
       }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _switchRoute(int rideId, int routeIdx) async {
+    final alts = _routesByRide[rideId] ?? const [];
+    final chosen = alts.where((r) => r.index == routeIdx).firstOrNull;
+    if (chosen == null || chosen.points.length < 2) return;
+    setState(() {
+      _selectedRouteByRide[rideId] = routeIdx;
+      _switchingRoute = true;
+    });
+    try {
+      await widget.api.put(
+        '/api/rides/$rideId/route',
+        body: {
+          'polyline': chosen.points.map((pt) => [pt.latitude, pt.longitude]).toList(),
+          'distance_km': chosen.distanceKm,
+          'duration_min': chosen.durationMin,
+          'summary': chosen.summary,
+          'route_index': chosen.index,
+        },
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Route updated: ${chosen.summary} (${formatRouteDuration(chosen.durationMin)})')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _switchingRoute = false);
     }
   }
 
@@ -186,6 +255,62 @@ class _DriverActiveRideScreenState extends State<DriverActiveRideScreen> {
                           ],
                         ),
                         const SizedBox(height: 10),
+                        if ((_routesByRide[rideId] ?? const []).isNotEmpty) ...[
+                          HiwaysMap(
+                            pins: [
+                              for (final b in bookings) ...[
+                                if (b['pickup'] is Map)
+                                  MapPin(
+                                    point: LatLng(
+                                      ((b['pickup'] as Map)['lat'] as num).toDouble(),
+                                      ((b['pickup'] as Map)['lng'] as num).toDouble(),
+                                    ),
+                                    kind: 'pickup',
+                                    label: 'Pickup',
+                                  ),
+                                if (b['dropoff'] is Map)
+                                  MapPin(
+                                    point: LatLng(
+                                      ((b['dropoff'] as Map)['lat'] as num).toDouble(),
+                                      ((b['dropoff'] as Map)['lng'] as num).toDouble(),
+                                    ),
+                                    kind: 'dropoff',
+                                    label: 'Drop-off',
+                                  ),
+                              ],
+                            ],
+                            routes: _routesByRide[rideId] ?? const [],
+                            selectedRouteIndex: _selectedRouteByRide[rideId] ?? 0,
+                            onSelectRoute: _switchingRoute ? null : (idx) => _switchRoute(rideId, idx),
+                            height: 220,
+                          ),
+                          if ((_routesByRide[rideId]?.length ?? 0) > 1) ...[
+                            const SizedBox(height: 8),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (final r in _routesByRide[rideId]!) ...[
+                                    ChoiceChip(
+                                      selected: r.index == (_selectedRouteByRide[rideId] ?? 0),
+                                      onSelected: _switchingRoute ? null : (_) => _switchRoute(rideId, r.index),
+                                      label: Text(
+                                        '${formatRouteDuration(r.durationMin)} · ${r.distanceKm.round()} km',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12,
+                                          fontFeatures: [FontFeature.tabularFigures()],
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                        ],
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,

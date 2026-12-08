@@ -46,7 +46,13 @@ async def _fetch(path: str, params: dict[str, Any]) -> Any:
             if wait > 0:
                 await asyncio.sleep(wait)
             _last_call = time.monotonic()
-            query = {**params, "format": "jsonv2", "accept-language": "en"}
+            query = {
+                **params,
+                "format": "jsonv2",
+                "accept-language": "en,bn",
+                "viewbox": "88.00,26.75,92.75,20.34",
+                "bounded": 1,
+            }
             if settings.geocoder_email:
                 query["email"] = settings.geocoder_email
             try:

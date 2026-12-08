@@ -159,8 +159,10 @@ export default function RiderActive() {
     if (primary.pickup) markers.push({ id: 'p', pos: [primary.pickup.lat, primary.pickup.lng], kind: 'pickup', label: `Pickup: ${nearestPlaceName(primary.pickup)}` })
     if (primary.dropoff) markers.push({ id: 'd', pos: [primary.dropoff.lat, primary.dropoff.lng], kind: 'dropoff', label: `Drop-off: ${nearestPlaceName(primary.dropoff)}` })
     if (liveLoc) markers.push({ id: 'car', pos: [liveLoc.lat, liveLoc.lng], kind: 'car', label: 'Driver Live GPS', active: true })
-    if (primary.pickup && primary.dropoff) {
-      lines.push({ id: 'r', positions: [[primary.pickup.lat, primary.pickup.lng], [primary.dropoff.lat, primary.dropoff.lng]], active: true })
+    if (Array.isArray(primary.ride?.route_polyline) && primary.ride.route_polyline.length > 1) {
+      lines.push({ id: 'r', positions: primary.ride.route_polyline, active: true })
+    } else if (primary.pickup && primary.dropoff) {
+      lines.push({ id: 'r', positions: [[primary.pickup.lat, primary.pickup.lng], [primary.dropoff.lat, primary.dropoff.lng]], active: true, dashed: true })
     }
   }
 

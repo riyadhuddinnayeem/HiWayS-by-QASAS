@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import ChatDrawer from '../../components/ChatDrawer'
-import RouteMap from '../../components/RouteMap'
+import RouteMap, { formatDuration } from '../../components/RouteMap'
 import SosModal from '../../components/SosModal'
 import { GivenRating, RatingBadge } from '../../components/Stars'
 import { Alert, Badge, Button, Card, Input, Spinner, StatusBadge, money } from '../../components/ui'
@@ -76,11 +76,72 @@ export default function DriverActiveRide() {
   const [chatTarget, setChatTarget] = useState(null)
   const [sosOpen, setSosOpen] = useState(false)
   const [settlementBanner, setSettlementBanner] = useState(null)
+  const [altRoutes, setAltRoutes] = useState([])
+  const [selectedRouteIdx, setSelectedRouteIdx] = useState(0)
+  const [switchingRoute, setSwitchingRoute] = useState(false)
 
   const activeRides = (rides || []).filter((r) => ['open', 'in_progress'].includes(r.status))
   const ride = activeRides[0]
   const posRef = useRef(null)
   const lastSent = useRef(0)
+
+  const primaryBooking = ride?.bookings?.find((b) => ['confirmed', 'onboard'].includes(b.status))
+  const routeOriginLat = primaryBooking?.pickup?.lat
+  const routeOriginLng = primaryBooking?.pickup?.lng
+  const routeDestLat = primaryBooking?.dropoff?.lat
+  const routeDestLng = primaryBooking?.dropoff?.lng
+
+  useEffect(() => {
+    if (!ride || routeOriginLat == null || routeDestLat == null) {
+      setAltRoutes([])
+      return undefined
+    }
+    let cancelled = false
+    api('/api/routes/preview', {
+      method: 'POST',
+      auth: false,
+      body: {
+        pickup: { lat: routeOriginLat, lng: routeOriginLng },
+        dropoff: { lat: routeDestLat, lng: routeDestLng },
+        alternatives: 3,
+      },
+    })
+      .then((res) => {
+        if (cancelled) return
+        setAltRoutes(Array.isArray(res?.routes) ? res.routes : [])
+      })
+      .catch(() => {
+        if (!cancelled) setAltRoutes([])
+      })
+    return () => { cancelled = true }
+  }, [ride?.id, routeOriginLat, routeOriginLng, routeDestLat, routeDestLng])
+
+  const switchDriverRoute = async (idx) => {
+    if (!ride) return
+    const chosen = altRoutes.find((r) => r.index === idx)
+    if (!chosen || !Array.isArray(chosen.polyline) || chosen.polyline.length < 2) return
+    setSelectedRouteIdx(idx)
+    setSwitchingRoute(true)
+    setError('')
+    try {
+      await api(`/api/rides/${ride.id}/route`, {
+        method: 'PUT',
+        body: {
+          polyline: chosen.polyline,
+          distance_km: chosen.distance_km,
+          duration_min: chosen.duration_min,
+          summary: chosen.summary,
+          route_index: chosen.index,
+        },
+      })
+      toast(`Route switched: ${chosen.summary} (${formatDuration(chosen.duration_min)})`, 'ok')
+      refresh()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setSwitchingRoute(false)
+    }
+  }
 
   useEffect(() => {
     if (ride?.location) posRef.current = { lat: ride.location.lat, lng: ride.location.lng }
@@ -189,12 +250,16 @@ export default function DriverActiveRide() {
     liveCar && { id: 'car', pos: [liveCar.lat, liveCar.lng], kind: 'car', label: 'Your Vehicle', active: true },
   ].filter(Boolean)
 
-  const lines = [...waiting, ...aboard].map((b) => ({
-    id: `line-${b.id}`,
-    positions: [[b.pickup.lat, b.pickup.lng], [b.dropoff.lat, b.dropoff.lng]],
-    active: b.status === 'onboard',
-    dashed: b.status !== 'onboard',
-  }))
+  const lines = altRoutes.length > 0
+    ? []
+    : Array.isArray(ride.route_polyline) && ride.route_polyline.length > 1
+      ? [{ id: 'ride-poly', positions: ride.route_polyline, active: true }]
+      : [...waiting, ...aboard].map((b) => ({
+          id: `line-${b.id}`,
+          positions: [[b.pickup.lat, b.pickup.lng], [b.dropoff.lat, b.dropoff.lng]],
+          active: b.status === 'onboard',
+          dashed: b.status !== 'onboard',
+        }))
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
@@ -245,7 +310,56 @@ export default function DriverActiveRide() {
         </div>
       )}
 
-      <RouteMap markers={markers} lines={lines} height={340} />
+      <RouteMap
+        markers={markers}
+        lines={lines}
+        routes={altRoutes}
+        selectedRouteIndex={selectedRouteIdx}
+        onSelectRoute={switchDriverRoute}
+        height={360}
+      />
+
+      {altRoutes.length > 1 && (
+        <Card className="p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-extrabold text-moss-950">Driver Route Control (Click to Switch)</p>
+              <p className="text-xs text-moss-600">Selecting an alternative updates your passengers&apos; live map immediately.</p>
+            </div>
+            {switchingRoute && <Badge tone="moss">Updating route...</Badge>}
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+            {altRoutes.map((r) => {
+              const active = r.index === selectedRouteIdx
+              return (
+                <button
+                  key={r.index}
+                  type="button"
+                  disabled={switchingRoute}
+                  onClick={() => switchDriverRoute(r.index)}
+                  className={`rounded-xl border p-3 text-left transition-colors ${
+                    active
+                      ? 'border-moss-900 bg-moss-900 text-white'
+                      : 'border-moss-200 bg-moss-50/70 text-moss-900 hover:bg-moss-100'
+                  }`}
+                >
+                  <p className="text-sm font-extrabold tabular-nums">
+                    {formatDuration(r.duration_min)} · {Math.round(r.distance_km)} km
+                  </p>
+                  <p className={`mt-0.5 truncate text-xs ${active ? 'text-moss-200' : 'text-moss-600'}`}>
+                    {r.summary}
+                  </p>
+                  {r.toll_advisory && (
+                    <p className={`mt-1 truncate text-[11px] font-semibold ${active ? 'text-sand-300' : 'text-sand-700'}`}>
+                      {r.toll_advisory}
+                    </p>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </Card>
+      )}
 
       {/* Live GPS + Offline Queue + Demo Drive */}
       <Card className="grid gap-4 p-4 sm:grid-cols-2">

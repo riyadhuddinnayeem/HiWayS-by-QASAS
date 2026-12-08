@@ -1,8 +1,11 @@
-# HiWayS web stack: PostgreSQL + PostGIS, self-hosted OSRM, FastAPI backend, nginx serving the React build.
-# Usage: cp .env.example .env  (edit it), prepare OSRM data (see osrm service below), then:  docker compose up -d --build
+# HiWayS web stack: PostgreSQL + PostGIS, self-hosted OSRM (Bangladesh), FastAPI backend, nginx serving React PWA.
+# Production VPS usage:
+#   1) cp .env.example .env  (set strong POSTGRES_PASSWORD, SECRET_KEY, CORS_ORIGINS, SEED_DEMO_ACCOUNTS=false)
+#   2) bash scripts/setup-osrm-bd.sh   (one-time: downloads Bangladesh OSM & builds MLD graph in ./osrm-data)
+#   3) docker compose up -d --build
 services:
   db:
-    # The official image is amd64 (fine for a VPS). On an ARM computer set POSTGIS_IMAGE=imresamu/postgis:16-3.4
+    # Official amd64 image for VPS. On Apple Silicon / ARM set POSTGIS_IMAGE=imresamu/postgis:16-3.4
     image: ${POSTGIS_IMAGE:-postgis/postgis:16-3.4}
     restart: unless-stopped
     environment:
@@ -12,23 +15,21 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      # TCP check (-h): the database only listens on TCP once first-time initialisation has finished
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-hiways} -d ${POSTGRES_DB:-hiways}"]
       interval: 5s
       timeout: 5s
       retries: 20
 
   osrm:
-    # Self-hosted OSRM routing engine for Bangladesh road network.
-    # Prepare data once before starting (place bangladesh-latest.osm.pbf in ./osrm-data):
-    #   docker run --rm -t -v "${PWD}/osrm-data:/data" osrm/osrm-backend osrm-extract -p /opt/car.lua /data/bangladesh-latest.osm.pbf
-    #   docker run --rm -t -v "${PWD}/osrm-data:/data" osrm/osrm-backend osrm-partition /data/bangladesh-latest.osrm
-    #   docker run --rm -t -v "${PWD}/osrm-data:/data" osrm/osrm-backend osrm-customize /data/bangladesh-latest.osrm
+    # Self-hosted OSRM routing engine for all 64 districts of Bangladesh.
+    # Bound to localhost only (127.0.0.1) so it is never exposed directly to the public internet.
     image: ${OSRM_IMAGE:-osrm/osrm-backend:latest}
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OSRM_PORT:-5000}:5000"
     volumes:
       - ${OSRM_DATA_DIR:-./osrm-data}:/data:ro
-    command: osrm-routed --algorithm mld /data/bangladesh-latest.osrm
+    command: osrm-routed --algorithm mld --max-table-size 100 /data/bangladesh-latest.osrm
 
   backend:
     build: ./backend
@@ -38,27 +39,48 @@ services:
         condition: service_healthy
       osrm:
         condition: service_started
+    volumes:
+      - uploads:/srv/backend/uploads
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hiways}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hiways}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-720}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
-      SEED_DEMO_ACCOUNTS: ${SEED_DEMO_ACCOUNTS:-true}
+      UPLOADS_DIR: /srv/backend/uploads
+      SEED_DEMO_ACCOUNTS: ${SEED_DEMO_ACCOUNTS:-false}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
       SEED_DRIVER_PASSWORD: ${SEED_DRIVER_PASSWORD:-}
       SEED_PASSENGER_PASSWORD: ${SEED_PASSENGER_PASSWORD:-}
+      REQUIRE_DRIVER_VERIFICATION: ${REQUIRE_DRIVER_VERIFICATION:-true}
+      REQUIRE_PICKUP_PIN: ${REQUIRE_PICKUP_PIN:-true}
+      OTP_DEBUG_ECHO: ${OTP_DEBUG_ECHO:-false}
       GEOCODER_ENABLED: ${GEOCODER_ENABLED:-true}
       GEOCODER_URL: ${GEOCODER_URL:-https://nominatim.openstreetmap.org}
       GEOCODER_EMAIL: ${GEOCODER_EMAIL:-}
+      OSRM_ENABLED: ${OSRM_ENABLED:-true}
       OSRM_URL: ${OSRM_URL:-http://osrm:5000}
+      WEATHER_ENABLED: ${WEATHER_ENABLED:-true}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
 
   web:
     build: ./frontend
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "${HTTP_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/nginx-health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
 
 volumes:
   pgdata:
+  uploads:

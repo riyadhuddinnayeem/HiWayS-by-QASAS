@@ -20,6 +20,10 @@ const MESSAGES = {
   'booking.cancelled': () => ({ text: 'A booking was cancelled', tone: 'warn' }),
   'booking.reminder': (d) => ({ text: d.for === 'driver' ? `Pickup due in ${d.minutes} minutes. Check your ride.` : `Reminder: your pickup is in ${d.minutes} minutes`, tone: 'info' }),
   'ride.started': () => ({ text: 'Your ride has started', tone: 'ok' }),
+  'ride.route_updated': (d) => ({
+    text: d.summary ? `Driver switched route: ${d.summary}` : 'Driver switched to an alternate road route',
+    tone: 'info',
+  }),
   'rating.received': (d) => ({ text: `You received a ${d.stars}-star rating${d.as === 'driver' ? ' as a driver' : ' as a passenger'}`, tone: 'ok' }),
   'verification.decided': (d) => ({
     text: d.status === 'approved' ? 'Your driver documents have been verified!' : `Driver verification update: ${d.admin_note || 'please check your documents'}`,

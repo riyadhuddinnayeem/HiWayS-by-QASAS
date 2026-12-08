@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import PlaceField from '../../components/PlaceField'
-import RouteMap from '../../components/RouteMap'
+import RouteMap, { formatDuration } from '../../components/RouteMap'
 import { Alert, Badge, Button, Field, Input, Select, money } from '../../components/ui'
 import { api } from '../../lib/api'
 import { roadKm } from '../../lib/geo'
@@ -36,13 +36,56 @@ export default function RiderBook() {
   const [poolPref, setPoolPref] = useState('any') // 'any' | 'women_only' | 'family_only'
 
   const [est, setEst] = useState(null)
+  const [routes, setRoutes] = useState([])
+  const [selectedRouteIdx, setSelectedRouteIdx] = useState(0)
+  const [routeLoading, setRouteLoading] = useState(false)
   const [offer, setOffer] = useState('')
   const [edited, setEdited] = useState(false)
   const [state, setState] = useState({ busy: false, error: '' })
 
-  const distance = pickup && dropoff ? roadKm(pickup, dropoff) : null
+  const primaryRoute = routes[0] || null
+  const activeRoute = routes.find((r) => r.index === selectedRouteIdx) || primaryRoute
+  const distance = primaryRoute?.distance_km ?? (pickup && dropoff ? roadKm(pickup, dropoff) : null)
   const card = categories?.find((c) => c.key === category)
   const isQuorum = tripMode === 'shared' && QUORUM_CATS.has(category)
+
+  useEffect(() => {
+    if (!pickup || !dropoff) {
+      setRoutes([])
+      setSelectedRouteIdx(0)
+      return undefined
+    }
+    let cancelled = false
+    setRouteLoading(true)
+    const id = setTimeout(() => {
+      api('/api/routes/preview', {
+        method: 'POST',
+        auth: false,
+        body: {
+          pickup: { lat: pickup.lat, lng: pickup.lng },
+          dropoff: { lat: dropoff.lat, lng: dropoff.lng },
+          pickup_time: when === 'later' ? new Date(pickupAt).toISOString() : null,
+          alternatives: 3,
+        },
+      })
+        .then((res) => {
+          if (cancelled) return
+          const list = Array.isArray(res?.routes) ? res.routes : []
+          setRoutes(list)
+          setSelectedRouteIdx(0)
+        })
+        .catch(() => {
+          if (!cancelled) setRoutes([])
+        })
+        .finally(() => {
+          if (!cancelled) setRouteLoading(false)
+        })
+    }, 180)
+    return () => {
+      cancelled = true
+      clearTimeout(id)
+    }
+  }, [pickup, dropoff, when, pickupAt])
 
   useEffect(() => {
     if (!distance || distance < 1) { setEst(null); return undefined }
@@ -127,13 +170,11 @@ export default function RiderBook() {
   ].filter(Boolean)
 
   const lines = []
-  if (Array.isArray(est?.route_polyline) && est.route_polyline.length > 1) {
-    lines.push({ id: 'route', positions: est.route_polyline, active: true })
-  } else if (pickup && dropoff) {
+  if (routes.length === 0 && pickup && dropoff) {
     lines.push({ id: 'route', positions: [[pickup.lat, pickup.lng], [dropoff.lat, dropoff.lng]], dashed: true })
   }
 
-  const tolls = est?.tolls || est?.toll_advisory || []
+  const tolls = activeRoute?.toll_advisory ? [activeRoute.toll_advisory] : (est?.tolls || est?.toll_advisory || [])
   const savedList = Array.isArray(savedPlaces) ? savedPlaces : (savedPlaces?.items || [])
 
   return (
@@ -335,13 +376,43 @@ export default function RiderBook() {
         <RouteMap
           markers={markers}
           lines={lines}
+          routes={routes}
+          selectedRouteIndex={selectedRouteIdx}
+          onSelectRoute={setSelectedRouteIdx}
           onPick={pickOnMap}
           height="100%"
           className="h-full rounded-none border-0 shadow-none"
         />
         <div className="pointer-events-none absolute left-4 top-4 z-[400] rounded-full border border-moss-200 bg-white/95 px-3.5 py-1.5 text-xs font-bold text-moss-900 shadow-sm backdrop-blur">
-          Click map to set <span className="text-moss-600">{target}</span> pin
+          {routeLoading ? 'Calculating Bangladesh road routes...' : <>Click map to set <span className="text-moss-600">{target}</span> pin</>}
         </div>
+        {routes.length > 0 && (
+          <div className="absolute bottom-4 left-4 right-4 z-[400] flex flex-wrap gap-2">
+            {routes.map((r) => {
+              const active = r.index === selectedRouteIdx
+              return (
+                <button
+                  key={r.index}
+                  type="button"
+                  onClick={() => setSelectedRouteIdx(r.index)}
+                  className={`rounded-xl border px-3 py-2 text-left text-xs shadow-sm backdrop-blur transition-colors ${
+                    active
+                      ? 'border-moss-900 bg-moss-900/95 text-white'
+                      : 'border-moss-200 bg-white/95 text-moss-900 hover:bg-moss-50'
+                  }`}
+                >
+                  <p className="font-extrabold tabular-nums">
+                    {formatDuration(r.duration_min)} · {Math.round(r.distance_km)} km
+                    {r.is_fastest && <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] ${active ? 'bg-white/20 text-white' : 'bg-moss-100 text-moss-700'}`}>Fastest</span>}
+                  </p>
+                  <p className={`mt-0.5 max-w-[220px] truncate text-[11px] ${active ? 'text-moss-200' : 'text-moss-600'}`}>
+                    {r.summary}
+                  </p>
+                </button>
+              )
+            })}
+          </div>
+        )}
       </div>
     </div>
   )

@@ -7,15 +7,19 @@ export const searchPlaces = (q) => api(`/api/places/search?q=${encodeURIComponen
 // The named place at a map point, or null
 export const reversePlace = (lat, lng) => api(`/api/places/reverse?lat=${lat}&lng=${lng}`)
 
-const norm = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]/g, '')
+const norm = (s) => (s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9\u0980-\u09ff ]/g, '').trim()
 
-/** Built-in cities that match what the user typed. Instant, works offline from the geocoder. */
-export function matchCities(q, limit = 4) {
+/** Built-in 64 Bangladesh districts & transit hubs (matches both English and Bangla). */
+export function matchCities(q, limit = 6) {
   const n = norm(q)
   if (!n) return []
-  const starts = PLACES.filter((p) => norm(p.name).startsWith(n))
-  const contains = PLACES.filter((p) => !norm(p.name).startsWith(n) && norm(p.name).includes(n))
-  return [...starts, ...contains].slice(0, limit).map((p) => ({ ...p, detail: 'City', kind: 'city' }))
+  const matchesStart = (p) => norm(p.name).startsWith(n) || (p.bn && norm(p.bn).startsWith(n))
+  const matchesAny = (p) => norm(p.name).includes(n) || (p.bn && norm(p.bn).includes(n)) || (p.division && norm(p.division).startsWith(n))
+  const starts = PLACES.filter(matchesStart)
+  const contains = PLACES.filter((p) => !matchesStart(p) && matchesAny(p))
+  return [...starts, ...contains]
+    .slice(0, limit)
+    .map((p) => ({ ...p, detail: p.bn ? `${p.bn} · ${p.division}` : p.division || 'District', kind: 'city' }))
 }
 
 export const POPULAR = ['Dhaka', 'Chattogram', "Cox's Bazar", 'Sylhet', 'Rajshahi', 'Khulna', 'Barishal', 'Rangpur']

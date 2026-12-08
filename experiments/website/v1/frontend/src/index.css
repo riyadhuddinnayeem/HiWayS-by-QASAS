@@ -166,3 +166,27 @@
 
 /* Soft floating cards */
 .card-shadow { box-shadow: 0 1px 2px rgb(20 29 22 / .06), 0 8px 24px -12px rgb(20 29 22 / .18); }
+
+/* Google-Maps-style floating ETA pills on RouteMap */
+.leaflet-tooltip.hiways-eta-pill {
+  background: #ffffff;
+  color: #243125;
+  border: 1px solid #cbd5c7;
+  border-radius: 9999px;
+  padding: 2px 8px;
+  box-shadow: 0 2px 6px rgba(16, 28, 18, 0.14);
+  cursor: pointer;
+}
+.leaflet-tooltip.hiways-eta-pill-active {
+  background: #1f4d2e;
+  color: #ffffff;
+  border: 1px solid #14331e;
+  border-radius: 9999px;
+  padding: 3px 10px;
+  box-shadow: 0 3px 10px rgba(16, 28, 18, 0.24);
+  cursor: pointer;
+}
+.leaflet-tooltip.hiways-eta-pill::before,
+.leaflet-tooltip.hiways-eta-pill-active::before {
+  display: none;
+}

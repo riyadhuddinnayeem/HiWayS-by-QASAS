@@ -9,7 +9,7 @@ from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_user, require_driver
 from ..models import Booking, Dispute, DriverVehicle, Ride, RideRequest, Transaction, User
-from ..schemas import DropoffIn, LocationIn, PickupPinIn
+from ..schemas import DropoffIn, LocationIn, PickupPinIn, RideRouteUpdateIn
 from ..services import geo, ratings, scheduling
 from ..services.bookings import active_rides, co_riders_preview, driver_active_ride, ride_start
 from ..services.payments import get_or_create_rider_wallet
@@ -135,6 +135,46 @@ async def update_location(ride_id: int, body: LocationIn, user: User = Depends(r
         {"ride_id": ride.id, "lat": body.lat, "lng": body.lng, "odometer_km": round(ride.odometer_km, 2)},
     )
     return {"odometer_km": round(ride.odometer_km, 2)}
+
+
+@router.put("/rides/{ride_id}/route")
+async def update_ride_route(
+    ride_id: int,
+    body: RideRouteUpdateIn,
+    user: User = Depends(require_driver),
+    db: AsyncSession = Depends(get_db),
+):
+    """Driver switches the active road route (e.g., to an OSRM alternative) and broadcasts it to passengers."""
+    ride = await _my_ride(db, ride_id, user)
+    if ride.status not in ("open", "in_progress"):
+        raise HTTPException(409, f"This ride is already {ride.status}")
+
+    cleaned: list[list[float]] = []
+    for idx, pt in enumerate(body.polyline):
+        if len(pt) != 2:
+            raise HTTPException(422, f"Route point {idx} must be [lat, lng]")
+        lat, lng = float(pt[0]), float(pt[1])
+        try:
+            geo.assert_in_bangladesh(lat, lng, f"Route point {idx}")
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        cleaned.append([lat, lng])
+
+    ride.route_polyline = cleaned
+    await db.commit()
+    await manager.send_many(
+        await _passengers_of(db, ride.id),
+        "ride.route_updated",
+        {
+            "ride_id": ride.id,
+            "route_polyline": cleaned,
+            "distance_km": body.distance_km,
+            "duration_min": body.duration_min,
+            "summary": body.summary,
+            "route_index": body.route_index,
+        },
+    )
+    return await ride_out(db, ride)
 
 
 @router.post("/rides/{ride_id}/bookings/{booking_id}/pickup")

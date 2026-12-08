@@ -7,8 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
 from ..models import ContactMessage
-from ..schemas import ContactIn, FareEstimateIn, FareSplitIn, OvershootIn, PlaceIn
-from ..services import fare
+from ..schemas import ContactIn, FareEstimateIn, FareSplitIn, OvershootIn, PlaceIn, RoutePreviewIn
+from ..services import fare, geo, routing
 
 router = APIRouter(prefix="/api", tags=["public"])
 
@@ -123,3 +123,25 @@ async def rental_quote(body: RentalQuoteIn):
         )
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+
+
+@router.post("/routes/preview")
+async def preview_routes(body: RoutePreviewIn):
+    """Calculate fastest + up to 2 alternative road routes across Bangladesh with calibrated ETA."""
+    try:
+        alts = await routing.route_alternatives(
+            body.pickup.lat,
+            body.pickup.lng,
+            body.dropoff.lat,
+            body.dropoff.lng,
+            waypoints=[(w.lat, w.lng) for w in body.waypoints],
+            max_alternatives=body.alternatives,
+            pickup_time=body.pickup_time,
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return {
+        "routes": [r.to_dict() for r in alts],
+        "source": alts[0].source if alts else "fallback",
+        "bd_bounds": geo.BD_BOUNDS,
+    }

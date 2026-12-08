@@ -28,8 +28,10 @@ class _RiderBookScreenState extends State<RiderBookScreen> {
   String _paymentMethod = 'cash';
 
   BdPlace _pickup = kBdPopularPlaces[0];
-  BdPlace _dropoff = kBdPopularPlaces[6];
+  BdPlace _dropoff = kBdPopularPlaces[13]; // Chattogram
   Map<String, dynamic>? _estimate;
+  List<RouteOption> _routes = [];
+  int _selectedRouteIndex = 0;
   final _offerCtrl = TextEditingController();
   bool _estimating = false;
   bool _submitting = false;
@@ -66,17 +68,39 @@ class _RiderBookScreenState extends State<RiderBookScreen> {
       _error = null;
     });
     try {
-      final res = await widget.api.post(
+      final routeFuture = widget.api.post(
+        '/api/routes/preview',
+        body: {
+          'pickup': {'lat': _pickup.lat, 'lng': _pickup.lng},
+          'dropoff': {'lat': _dropoff.lat, 'lng': _dropoff.lng},
+          'alternatives': 3,
+        },
+      );
+      final fareFuture = widget.api.post(
         '/api/fare/dynamic-estimate',
         body: {
           'category': _category,
-          'pickup_lat': _pickup.lat,
-          'pickup_lng': _pickup.lng,
-          'drop_lat': _dropoff.lat,
-          'drop_lng': _dropoff.lng,
+          'pickup': {'name': _pickup.name, 'lat': _pickup.lat, 'lng': _pickup.lng},
+          'dropoff': {'name': _dropoff.name, 'lat': _dropoff.lat, 'lng': _dropoff.lng},
           'trip_mode': _tripMode,
         },
       );
+
+      try {
+        final rRes = await routeFuture;
+        if (mounted && rRes is Map<String, dynamic> && rRes['routes'] is List) {
+          final parsed = (rRes['routes'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(RouteOption.fromJson)
+              .toList();
+          setState(() {
+            _routes = parsed;
+            _selectedRouteIndex = 0;
+          });
+        }
+      } catch (_) {}
+
+      final res = await fareFuture;
       if (mounted && res is Map<String, dynamic>) {
         setState(() {
           _estimate = res;
@@ -147,9 +171,37 @@ class _RiderBookScreenState extends State<RiderBookScreen> {
         children: [
           HiwaysMap(
             pins: pins,
-            polyline: pins.map((p) => p.point).toList(),
-            height: 220,
+            polyline: _routes.isEmpty ? pins.map((p) => p.point).toList() : const [],
+            routes: _routes,
+            selectedRouteIndex: _selectedRouteIndex,
+            onSelectRoute: (idx) => setState(() => _selectedRouteIndex = idx),
+            height: 240,
           ),
+          if (_routes.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final r in _routes) ...[
+                    ChoiceChip(
+                      selected: r.index == _selectedRouteIndex,
+                      onSelected: (_) => setState(() => _selectedRouteIndex = r.index),
+                      label: Text(
+                        '${formatRouteDuration(r.durationMin)} · ${r.distanceKm.round()} km${r.isFastest ? ' ★' : ''}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           SegmentedButton<String>(
             segments: [

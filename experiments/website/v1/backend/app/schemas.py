@@ -407,3 +407,24 @@ class VerificationDecisionIn(BaseModel):
     @classmethod
     def _note(cls, v: str | None) -> str | None:
         return _CONTROL.sub("", v or "").strip() or None
+
+
+class RoutePointIn(BaseModel):
+    lat: Lat
+    lng: Lng
+
+
+class RoutePreviewIn(BaseModel):
+    pickup: RoutePointIn
+    dropoff: RoutePointIn
+    waypoints: list[RoutePointIn] = Field(default_factory=list, max_length=8)
+    pickup_time: datetime | None = None
+    alternatives: int = Field(default=3, ge=1, le=3)
+
+
+class RideRouteUpdateIn(BaseModel):
+    polyline: list[list[float]] = Field(min_length=2, max_length=5000)
+    distance_km: float | None = Field(default=None, gt=0, le=3000)
+    duration_min: float | None = Field(default=None, gt=0, le=7200)
+    summary: str | None = Field(default=None, max_length=160)
+    route_index: int = Field(default=0, ge=0, le=5)

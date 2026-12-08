@@ -214,7 +214,17 @@ class _RiderActiveScreenState extends State<RiderActiveScreen> {
             ],
             if (pins.isNotEmpty) ...[
               const SizedBox(height: 10),
-              HiwaysMap(pins: pins, height: 170),
+              HiwaysMap(
+                pins: pins,
+                polyline: (ride?['route_polyline'] is List)
+                    ? (ride!['route_polyline'] as List)
+                        .whereType<List>()
+                        .where((p) => p.length >= 2 && p[0] is num && p[1] is num)
+                        .map((p) => LatLng((p[0] as num).toDouble(), (p[1] as num).toDouble()))
+                        .toList()
+                    : const [],
+                height: 190,
+              ),
             ],
             const SizedBox(height: 12),
             Wrap(

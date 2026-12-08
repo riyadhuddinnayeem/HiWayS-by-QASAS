@@ -138,7 +138,7 @@ async def test_upstream_request_is_polite_and_scoped_to_bangladesh(monkeypatch):
     assert req.url.path == "/search"
     assert req.headers["user-agent"].startswith("HiWayS/")
     q = dict(req.url.params)
-    assert q["countrycodes"] == "bd" and q["format"] == "jsonv2" and q["email"] == "ops@example.org" and q["accept-language"] == "en"
+    assert q["countrycodes"] == "bd" and q["format"] == "jsonv2" and q["email"] == "ops@example.org" and q["accept-language"] == "en,bn"
 
 
 async def test_no_email_is_sent_unless_configured(monkeypatch):

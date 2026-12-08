@@ -72,11 +72,16 @@ def corridor_matches(
     return d_pick <= width_km and d_drop <= width_km and p_pick + 0.02 <= p_drop
 
 
-# A deliberately coarse box around Bangladesh. It only turns away points that are clearly somewhere else
-# (Delhi, Kathmandu, the Bay of Bengal). Border areas inside the box are judged by the geocoder's country.
-BD_LAT = (20.5, 26.75)
+# Official bounding box covering all 64 districts of Bangladesh (including Saint Martin's Island to Tetulia).
+BD_LAT = (20.34, 26.75)
 BD_LNG = (88.0, 92.75)
+BD_BOUNDS = [[BD_LAT[0], BD_LNG[0]], [BD_LAT[1], BD_LNG[1]]]
 
 
 def roughly_in_bangladesh(lat: float, lng: float) -> bool:
     return BD_LAT[0] <= lat <= BD_LAT[1] and BD_LNG[0] <= lng <= BD_LNG[1]
+
+
+def assert_in_bangladesh(lat: float, lng: float, label: str = "Location") -> None:
+    if not roughly_in_bangladesh(lat, lng):
+        raise ValueError(f"{label} must be within Bangladesh (lat {BD_LAT[0]}..{BD_LAT[1]}, lng {BD_LNG[0]}..{BD_LNG[1]})")

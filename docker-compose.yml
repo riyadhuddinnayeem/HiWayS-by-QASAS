@@ -1,0 +1,134 @@
+name: compose-hiways-qasas-prod
+
+# HiWayS by QASAS — Unified Production Stack (Dokploy + Traefik)
+# Services: PostGIS 16 + Self-Hosted Bangladesh OSRM + FastAPI Backend + React/Nginx PWA
+# One-time VPS OSRM build:
+#   bash web/scripts/setup-osrm-bd.sh
+
+services:
+  db:
+    image: ${POSTGIS_IMAGE:-postgis/postgis:16-3.4}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hiways}
+      POSTGRES_USER: ${POSTGRES_USER:-hiways}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - hiways_pg_data:/var/lib/postgresql/data
+    networks:
+      - default
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-hiways} -d ${POSTGRES_DB:-hiways}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 768M
+
+  osrm:
+    image: ${OSRM_IMAGE:-osrm/osrm-backend:latest}
+    restart: unless-stopped
+    volumes:
+      - ${OSRM_DATA_DIR:-/var/lib/hiways-osrm}:/data:ro
+    command: osrm-routed --algorithm mld --max-table-size 100 /data/bangladesh-latest.osrm
+    networks:
+      - default
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 1024M
+
+  backend:
+    image: qasas-hiways-backend:latest
+    build:
+      context: ./web/backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      osrm:
+        condition: service_started
+    volumes:
+      - hiways_uploads:/srv/backend/uploads
+    networks:
+      - default
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hiways}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hiways}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-720}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://hiways.qasas.cloud}
+      UPLOADS_DIR: /srv/backend/uploads
+      SEED_DEMO_ACCOUNTS: ${SEED_DEMO_ACCOUNTS:-false}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_DRIVER_PASSWORD: ${SEED_DRIVER_PASSWORD:-}
+      SEED_PASSENGER_PASSWORD: ${SEED_PASSENGER_PASSWORD:-}
+      REQUIRE_DRIVER_VERIFICATION: ${REQUIRE_DRIVER_VERIFICATION:-true}
+      REQUIRE_PICKUP_PIN: ${REQUIRE_PICKUP_PIN:-true}
+      OTP_DEBUG_ECHO: ${OTP_DEBUG_ECHO:-false}
+      GEOCODER_ENABLED: ${GEOCODER_ENABLED:-true}
+      GEOCODER_URL: ${GEOCODER_URL:-https://nominatim.openstreetmap.org}
+      GEOCODER_EMAIL: ${GEOCODER_EMAIL:-official@qasas.cloud}
+      OSRM_ENABLED: ${OSRM_ENABLED:-true}
+      OSRM_URL: ${OSRM_URL:-http://osrm:5000}
+      WEATHER_ENABLED: ${WEATHER_ENABLED:-true}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 768M
+
+  web:
+    image: qasas-hiways-frontend:latest
+    build:
+      context: ./web/frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - default
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/nginx-health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=dokploy-network"
+      - "traefik.http.routers.qasas-hiways-web.rule=Host(`hiways.qasas.cloud`)"
+      - "traefik.http.routers.qasas-hiways-web.priority=10"
+      - "traefik.http.routers.qasas-hiways-web.entrypoints=web"
+      - "traefik.http.routers.qasas-hiways-web.middlewares=redirect-to-https@file"
+      - "traefik.http.routers.qasas-hiways-websecure.rule=Host(`hiways.qasas.cloud`)"
+      - "traefik.http.routers.qasas-hiways-websecure.priority=10"
+      - "traefik.http.routers.qasas-hiways-websecure.entrypoints=websecure"
+      - "traefik.http.routers.qasas-hiways-websecure.tls.certresolver=letsencrypt"
+      - "traefik.http.services.qasas-hiways-svc.loadbalancer.server.port=80"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+volumes:
+  hiways_pg_data:
+  hiways_uploads:
+
+networks:
+  default:
+    driver: bridge
+  dokploy-network:
+    external: true

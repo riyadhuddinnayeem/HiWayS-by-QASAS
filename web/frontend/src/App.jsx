@@ -104,7 +104,7 @@ export default function App() {
             <Route path="/trips" element={<RequireAuth><TripsRedirect /></RequireAuth>} />
 
             {/* Rider App-Shell */}
-            <Route path="/rider" element={<RequireAuth><AppShell mode="rider" /></RequireAuth>}>
+            <Route path="/rider" element={<RequireAuth role="rider"><AppShell mode="rider" /></RequireAuth>}>
               <Route index element={<Navigate to="/rider/book" replace />} />
               <Route path="book" element={<RiderBook />} />
               <Route path="active" element={<RiderActive />} />
@@ -115,7 +115,7 @@ export default function App() {
             </Route>
 
             {/* Driver App-Shell */}
-            <Route path="/driver" element={<RequireAuth><AppShell mode="driver" /></RequireAuth>}>
+            <Route path="/driver" element={<RequireAuth role="driver"><AppShell mode="driver" /></RequireAuth>}>
               <Route index element={<DriverDashboard />} />
               <Route path="pool" element={<DriverPool />} />
               <Route path="ride" element={<DriverActiveRide />} />

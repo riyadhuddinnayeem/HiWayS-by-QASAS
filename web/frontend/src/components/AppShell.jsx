@@ -45,7 +45,15 @@ export default function AppShell({ mode }) {
   const location = useLocation()
   const navigate = useNavigate()
 
-  const activeMode = mode || (location.pathname.startsWith('/driver') ? 'driver' : 'rider')
+  const activeMode =
+    mode ||
+    (location.pathname.startsWith('/driver')
+      ? 'driver'
+      : location.pathname.startsWith('/rider')
+        ? 'rider'
+        : user?.is_driver && !user?.is_rider
+          ? 'driver'
+          : 'rider')
   const navItems = activeMode === 'driver' ? DRIVER_NAV : RIDER_NAV
   const mobileItems = [
     ...navItems.filter((n) => n.mobile),

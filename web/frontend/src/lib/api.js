@@ -2,9 +2,19 @@ const BASE = import.meta.env.VITE_API_URL || ''
 const TOKEN_KEY = 'hiways_token'
 
 export const tokenStore = {
-  get: () => { try { return localStorage.getItem(TOKEN_KEY) } catch { return null } },
-  set: (t) => { try { localStorage.setItem(TOKEN_KEY, t) } catch { /* private mode */ } },
-  clear: () => { try { localStorage.removeItem(TOKEN_KEY) } catch { /* private mode */ } },
+  get: () => { try { return sessionStorage.getItem(TOKEN_KEY) } catch { return null } },
+  set: (t) => {
+    try {
+      sessionStorage.setItem(TOKEN_KEY, t)
+      localStorage.removeItem(TOKEN_KEY)
+    } catch { /* private mode */ }
+  },
+  clear: () => {
+    try {
+      sessionStorage.removeItem(TOKEN_KEY)
+      localStorage.removeItem(TOKEN_KEY)
+    } catch { /* private mode */ }
+  },
 }
 
 function messageFrom(data, status) {

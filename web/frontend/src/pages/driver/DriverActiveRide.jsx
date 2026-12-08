@@ -71,6 +71,9 @@ export default function DriverActiveRide() {
   const [error, setError] = useState('')
   const [sharing, setSharing] = useState(false)
   const [driving, setDriving] = useState(false)
+  const [simPos, setSimPos] = useState(null)
+  const [simOdo, setSimOdo] = useState(null)
+  const [simProgress, setSimProgress] = useState(0)
   const [queuedCount, setQueuedCount] = useState(0)
   const [pinBooking, setPinBooking] = useState(null)
   const [chatTarget, setChatTarget] = useState(null)
@@ -84,6 +87,9 @@ export default function DriverActiveRide() {
   const ride = activeRides[0]
   const posRef = useRef(null)
   const lastSent = useRef(0)
+  const stopSimRef = useRef(false)
+
+  useEffect(() => () => { stopSimRef.current = true }, [])
 
   const primaryBooking = ride?.bookings?.find((b) => ['confirmed', 'onboard'].includes(b.status))
   const routeOriginLat = primaryBooking?.pickup?.lat
@@ -150,8 +156,10 @@ export default function DriverActiveRide() {
 
   const sendPing = async (rideId, lat, lng) => {
     posRef.current = { lat, lng }
+    setSimPos({ lat, lng })
     try {
-      await api(`/api/rides/${rideId}/location`, { method: 'POST', body: { lat, lng } })
+      const res = await api(`/api/rides/${rideId}/location`, { method: 'POST', body: { lat, lng } })
+      if (res && typeof res.odometer_km === 'number') setSimOdo(res.odometer_km)
       const flushed = await flushGpsQueue((rid, lt, lg) => api(`/api/rides/${rid}/location`, { method: 'POST', body: { lat: lt, lng: lg } }))
       setQueuedCount(flushed.remaining)
     } catch {
@@ -225,15 +233,67 @@ export default function DriverActiveRide() {
     ? { point: waiting[0].pickup, label: `pickup of ${waiting[0].passenger?.first_name}` }
     : aboard[0] ? { point: aboard[0].dropoff, label: `drop-off of ${aboard[0].passenger?.first_name}` } : null
 
+  const samplePolyline = (poly, maxSteps = 22) => {
+    if (!Array.isArray(poly) || poly.length < 2) return []
+    if (poly.length <= maxSteps) return poly.map((p) => ({ lat: p[0], lng: p[1] }))
+    const pts = []
+    for (let i = 0; i < maxSteps; i += 1) {
+      const idx = Math.round((i * (poly.length - 1)) / (maxSteps - 1))
+      pts.push({ lat: poly[idx][0], lng: poly[idx][1] })
+    }
+    return pts
+  }
+
   const demoDrive = async () => {
-    if (!nextStop) return
-    setDriving(true); setError('')
+    if (!nextStop || !ride) return
+    stopSimRef.current = false
+    setDriving(true); setError(''); setSimProgress(0)
     try {
       const t = nextStop.point
-      const from = posRef.current || { lat: t.lat - 0.2, lng: t.lng - 0.2 }
-      for (let i = 0; i <= 6; i += 1) {
-        await sendPing(ride.id, from.lat + ((t.lat - from.lat) * i) / 6, from.lng + ((t.lng - from.lng) * i) / 6)
-        await sleep(350)
+      const activeAlt = altRoutes.find((r) => r.index === selectedRouteIdx) || altRoutes[0]
+      let waypoints = []
+
+      if (aboard.length > 0) {
+        const roadPoly = (activeAlt?.polyline?.length > 1 ? activeAlt.polyline : ride.route_polyline) || []
+        waypoints = samplePolyline(roadPoly, 22)
+      } else {
+        const from = posRef.current || { lat: t.lat - 0.04, lng: t.lng - 0.04 }
+        try {
+          const preview = await api('/api/routes/preview', {
+            method: 'POST',
+            auth: false,
+            body: { pickup: from, dropoff: t, alternatives: 1 },
+          })
+          const poly = preview?.routes?.[0]?.polyline
+          waypoints = samplePolyline(poly, 14)
+        } catch {
+          waypoints = []
+        }
+        if (waypoints.length < 2) {
+          waypoints = Array.from({ length: 12 }, (_, i) => ({
+            lat: from.lat + ((t.lat - from.lat) * i) / 11,
+            lng: from.lng + ((t.lng - from.lng) * i) / 11,
+          }))
+        }
+      }
+
+      if (waypoints.length < 2) {
+        const from = posRef.current || { lat: t.lat - 0.04, lng: t.lng - 0.04 }
+        waypoints = Array.from({ length: 12 }, (_, i) => ({
+          lat: from.lat + ((t.lat - from.lat) * i) / 11,
+          lng: from.lng + ((t.lng - from.lng) * i) / 11,
+        }))
+      }
+
+      for (let i = 0; i < waypoints.length; i += 1) {
+        if (stopSimRef.current) break
+        const wp = waypoints[i]
+        await sendPing(ride.id, wp.lat, wp.lng)
+        setSimProgress(Math.round(((i + 1) / waypoints.length) * 100))
+        if (i < waypoints.length - 1) await sleep(350)
+      }
+      if (!stopSimRef.current) {
+        toast(`Arrived at ${nextStop.label}!`, 'ok')
       }
       refresh()
     } catch (e) {
@@ -243,7 +303,7 @@ export default function DriverActiveRide() {
     }
   }
 
-  const liveCar = locations[ride.id] || ride.location
+  const liveCar = simPos || locations[ride.id] || ride.location
   const markers = [
     ...waiting.map((b) => ({ id: `p-${b.id}`, pos: [b.pickup.lat, b.pickup.lng], kind: 'pickup', label: `Pickup: ${b.passenger?.first_name}` })),
     ...aboard.map((b) => ({ id: `d-${b.id}`, pos: [b.dropoff.lat, b.dropoff.lng], kind: 'dropoff', label: `Drop-off: ${b.passenger?.first_name}` })),
@@ -271,7 +331,7 @@ export default function DriverActiveRide() {
             {ride.is_locked && <Badge tone="dark">Full-Car Locked</Badge>}
           </div>
           <p className="text-sm text-moss-600">
-            {ride.seats_taken} / {ride.seats_capacity} seats · {ride.odometer_km || 0} km driven
+            {ride.seats_taken} / {ride.seats_capacity} seats · {simOdo ?? ride.odometer_km ?? 0} km driven
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -378,9 +438,16 @@ export default function DriverActiveRide() {
           <p className="mt-0.5 text-xs text-moss-600">
             {nextStop ? `Simulate driving toward ${nextStop.label}.` : 'All active stops completed.'}
           </p>
-          <Button variant="outline" className="mt-2.5 px-4 py-1.5 text-xs" disabled={!nextStop || driving} onClick={demoDrive}>
-            {driving ? 'Driving...' : 'Demo Drive to Next Stop'}
-          </Button>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <Button variant="outline" className="px-4 py-1.5 text-xs" disabled={!nextStop || driving} onClick={demoDrive}>
+              {driving ? `Driving along route... ${simProgress}%` : 'Demo Drive to Next Stop'}
+            </Button>
+            {driving && (
+              <Button variant="danger" className="px-3 py-1.5 text-xs" onClick={() => { stopSimRef.current = true }}>
+                Stop
+              </Button>
+            )}
+          </div>
         </div>
       </Card>
 

@@ -129,8 +129,9 @@ async def update_location(ride_id: int, body: LocationIn, user: User = Depends(r
             ride.odometer_km += step
     ride.last_lat, ride.last_lng, ride.last_ping_at = body.lat, body.lng, now()
     await db.commit()
+    recipients = list({*(await _passengers_of(db, ride.id)), user.id})
     await manager.send_many(
-        await _passengers_of(db, ride.id),
+        recipients,
         "ride.location",
         {"ride_id": ride.id, "lat": body.lat, "lng": body.lng, "odometer_km": round(ride.odometer_km, 2)},
     )

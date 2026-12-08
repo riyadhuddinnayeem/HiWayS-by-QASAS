@@ -190,6 +190,7 @@ def booking_out(
             "id": ride.id,
             "status": ride.status,
             "starts_at": aware(ride.starts_at) or aware(ride.created_at),
+            "route_polyline": ride.route_polyline,
             "location": {"lat": ride.last_lat, "lng": ride.last_lng, "at": aware(ride.last_ping_at)}
             if ride.last_lat is not None
             else None,
@@ -228,6 +229,7 @@ async def ride_out(db: AsyncSession, ride: Ride) -> dict:
         "quorum_met": ride.quorum_met,
         "starts_at": aware(ride.starts_at) or aware(ride.created_at),
         "odometer_km": round(ride.odometer_km, 2),
+        "route_polyline": ride.route_polyline,
         "location": {"lat": ride.last_lat, "lng": ride.last_lng, "at": aware(ride.last_ping_at)} if ride.last_lat is not None else None,
         "created_at": aware(ride.created_at),
         "started_at": aware(ride.started_at),

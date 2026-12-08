@@ -31,7 +31,7 @@ export default function RiderBook() {
   const [when, setWhen] = useState('now')
   const [pickupAt, setPickupAt] = useState(() => toLocalInput(new Date(Math.ceil((Date.now() + 3 * 3600000) / 900000) * 900000)))
   const [paymentMethod, setPaymentMethod] = useState('cash')
-  const [luggage, setLuggage] = useState('standard')
+  const [luggage, setLuggage] = useState('small')
   const [acPreferred, setAcPreferred] = useState(true)
   const [poolPref, setPoolPref] = useState('any') // 'any' | 'women_only' | 'family_only'
 
@@ -144,8 +144,9 @@ export default function RiderBook() {
         method: 'POST',
         body: {
           category,
-          seats: Number(seats),
+          seats: Math.max(1, Math.min(card?.seats_max || 4, Number(seats) || 1)),
           offered_fare: offerNum,
+          distance_km: distance || undefined,
           trip_mode: tripMode,
           payment_method: paymentMethod,
           luggage,
@@ -289,8 +290,9 @@ export default function RiderBook() {
               <Field label="Luggage">
                 <Select value={luggage} onChange={(e) => setLuggage(e.target.value)} className="py-2 text-xs">
                   <option value="none">No luggage</option>
-                  <option value="standard">1–2 bags</option>
-                  <option value="heavy">Heavy / Trunk</option>
+                  <option value="small">Small (1 bag)</option>
+                  <option value="medium">Medium (2 bags)</option>
+                  <option value="large">Large / Trunk</option>
                 </Select>
               </Field>
               <Field label="Payment">

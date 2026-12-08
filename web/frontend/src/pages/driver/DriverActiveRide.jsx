@@ -25,7 +25,7 @@ function PinVerifyModal({ booking, rideId, onVerified, onClose }) {
     try {
       await api(`/api/rides/${rideId}/bookings/${booking.id}/pickup`, {
         method: 'POST',
-        body: pin.trim() ? { pickup_pin: pin.trim() } : {},
+        body: pin.trim() ? { pin: pin.trim() } : {},
       })
       onVerified()
       onClose()

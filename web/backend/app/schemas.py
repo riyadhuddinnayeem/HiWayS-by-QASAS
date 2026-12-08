@@ -291,6 +291,7 @@ class RideRequestIn(BaseModel):
 
 class PickupPinIn(BaseModel):
     pin: str | None = Field(default=None, min_length=4, max_length=8)
+    pickup_pin: str | None = Field(default=None, min_length=4, max_length=8)
 
 
 class CounterIn(BaseModel):

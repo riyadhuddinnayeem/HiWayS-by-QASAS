@@ -193,7 +193,8 @@ async def pickup(
         raise HTTPException(409, "Minimum seat quorum has not been met yet for this pooled ride")
 
     # Verify 4-digit Pickup PIN when required or supplied
-    pin_supplied = body.pin.strip() if (body and body.pin is not None) else None
+    raw_pin = (body.pin or body.pickup_pin) if body else None
+    pin_supplied = raw_pin.strip() if raw_pin is not None else None
     if get_settings().require_pickup_pin or pin_supplied is not None:
         if not pin_supplied:
             raise HTTPException(422, "Pickup PIN is required to board this passenger")

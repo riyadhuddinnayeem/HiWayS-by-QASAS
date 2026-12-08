@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 
@@ -9,8 +9,7 @@ export const BD_BOUNDS = [
   [26.75, 92.75],
 ]
 
-const CARTO_VOYAGER_URL = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
-const OSM_FALLBACK_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
+const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 
 export function formatDuration(min) {
   const m = Math.max(1, Math.round(Number(min) || 0))
@@ -77,8 +76,6 @@ export default function RouteMap({
   fit = true,
   className = '',
 }) {
-  const [tileUrl, setTileUrl] = useState(CARTO_VOYAGER_URL)
-
   const routePoints = routes.flatMap((r) => (Array.isArray(r.polyline) ? r.polyline : []))
   const points = fit
     ? [...markers.map((m) => m.pos), ...lines.flatMap((l) => l.positions), ...routePoints]
@@ -107,13 +104,8 @@ export default function RouteMap({
         style={{ height: '100%', width: '100%', background: 'var(--color-moss-100)' }}
       >
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>'
-          url={tileUrl}
-          eventHandlers={{
-            tileerror: () => {
-              if (tileUrl !== OSM_FALLBACK_URL) setTileUrl(OSM_FALLBACK_URL)
-            },
-          }}
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          url={OSM_TILE_URL}
         />
         {fit && <Fit points={points} />}
         {onPick && <Picker onPick={onPick} />}

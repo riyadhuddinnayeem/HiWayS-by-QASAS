@@ -375,9 +375,7 @@ class _HiwaysMapState extends State<HiwaysMap>
             ),
             children: [
               TileLayer(
-                urlTemplate:
-                    'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-                fallbackUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                 userAgentPackageName: 'com.qasas.hiways.mobile',
                 maxZoom: 19,
                 keepBuffer: 2,

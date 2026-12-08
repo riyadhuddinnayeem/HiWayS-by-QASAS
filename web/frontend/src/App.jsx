@@ -10,6 +10,7 @@ import { useAuth } from './lib/AuthContext'
 // Public & Auth pages
 import About from './pages/About'
 import Contact from './pages/Contact'
+import Download from './pages/Download'
 import ForgotPassword from './pages/ForgotPassword'
 import Home from './pages/Home'
 import Login from './pages/Login'
@@ -90,6 +91,7 @@ export default function App() {
             <Route path="/about" element={<About />} />
             <Route path="/contact" element={<Contact />} />
             <Route path="/rent-a-car" element={<RentACar />} />
+            <Route path="/download" element={<Download />} />
             <Route path="/track/:shareToken" element={<PublicLiveTrack />} />
 
             {/* Hybrid Auth */}

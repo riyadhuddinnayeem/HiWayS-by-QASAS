@@ -97,6 +97,8 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    volumes:
+      - ${DOWNLOADS_DIR:-/var/lib/hiways-downloads}:/usr/share/nginx/html/downloads:ro
     networks:
       - default
       - dokploy-network

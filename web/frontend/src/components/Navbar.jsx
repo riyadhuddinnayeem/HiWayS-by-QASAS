@@ -9,6 +9,7 @@ const links = [
   { to: '/about', key: 'nav.about' },
   { to: '/contact', key: 'nav.contact' },
   { to: '/rent-a-car', key: 'nav.rent' },
+  { to: '/download', key: 'nav.download' },
 ]
 
 const linkCls = ({ isActive }) =>

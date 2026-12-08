@@ -46,7 +46,7 @@ export default function Download() {
 
       <div className="mt-10 grid gap-6 lg:grid-cols-2">
         {/* Android APK Card */}
-        <div className="flex flex-col rounded-3xl border border-moss-200 bg-white p-6 shadow-xs md:p-8">
+        <div className="flex min-w-0 flex-col rounded-3xl border border-moss-200 bg-white p-6 shadow-xs md:p-8">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-moss-900 text-white">
@@ -100,7 +100,7 @@ export default function Download() {
         </div>
 
         {/* iOS Card */}
-        <div className="flex flex-col rounded-3xl border border-moss-200 bg-white p-6 shadow-xs md:p-8">
+        <div className="flex min-w-0 flex-col rounded-3xl border border-moss-200 bg-white p-6 shadow-xs md:p-8">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-moss-950 text-white">
@@ -152,7 +152,7 @@ export default function Download() {
                   ? 'Apple-এর সিকিউরিটি নীতির কারণে iPhone-এ .apk ইনস্টল করা যায় না এবং .ipa-এর জন্য Apple Signing লাগে। Mac-এ Xcode দিয়ে সরাসরি USB-তে ইনস্টল করার জন্য নেটিভ Flutter iOS প্রজেক্ট প্রস্তুত আছে।'
                   : 'iOS requires Apple code-signing (iPhones cannot install .apk files). Both native Flutter iOS workspaces (Rider & Driver) are pre-configured for https://hiways.qasas.cloud and ready to run via USB in Xcode.'}
               </p>
-              <code className="mt-3 block overflow-x-auto rounded-xl bg-moss-950 px-3.5 py-2.5 text-xs text-moss-100">
+              <code className="mt-3 block overflow-x-auto break-all rounded-xl bg-moss-950 px-3.5 py-2.5 text-xs text-moss-100">
                 open mobile/hiways_rider/ios/Runner.xcworkspace
               </code>
             </div>
